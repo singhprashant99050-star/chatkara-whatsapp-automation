@@ -206,7 +206,7 @@
           <label for="visitPhone">WhatsApp नंबर</label>
           <input id="visitPhone" type="tel" placeholder="जैसे: 9876543210" required />
           <label for="visitDelay">Review मैसेज कितनी देर बाद जाए? (मिनट)</label>
-          <input id="visitDelay" type="number" min="0" value="30" />
+          <input id="visitDelay" type="number" min="0" value="5" />
           <div class="row-actions">
             <button type="submit">विज़िट सेव करें</button>
             <button type="button" class="secondary" id="sendReviewNowBtn">सेव करें &amp; अभी Review भेजें</button>
@@ -530,7 +530,7 @@
         msg.className = "msg ok";
         msg.textContent = `सेव हो गया: ${res.customer.name} (+${res.customer.phone})`;
         document.getElementById("visitForm").reset();
-        document.getElementById("visitDelay").value = 30;
+        document.getElementById("visitDelay").value = 5;
         loadDashboard();
       } catch (err) {
         msg.className = "msg err";
