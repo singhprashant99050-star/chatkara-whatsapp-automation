@@ -59,7 +59,11 @@ async function callGeminiFree({ apiKey, model, systemPrompt, history, userMessag
     body: JSON.stringify({
       systemInstruction: { parts: [{ text: systemPrompt }] },
       contents,
-      generationConfig: { temperature: 0.7, maxOutputTokens: 320 }
+      generationConfig: {
+        temperature: 0.7,
+        maxOutputTokens: 1024,
+        thinkingConfig: { thinkingBudget: 0 }
+      }
     })
   });
 
