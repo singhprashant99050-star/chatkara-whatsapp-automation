@@ -55,7 +55,8 @@ app.get("/api/status", (_req, res) => {
       (settings.aiProvider === "gemini" && settings.geminiApiKey) ||
         (settings.aiProvider === "groq" && settings.groqApiKey)
     ),
-    aiProvider: settings.aiProvider
+    aiProvider: settings.aiProvider,
+    autoReplyEnabled: settings.autoReplyEnabled !== false
   });
 });
 
