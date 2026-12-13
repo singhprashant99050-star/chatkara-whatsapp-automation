@@ -1,0 +1,282 @@
+const path = require("path");
+const express = require("express");
+const QRCode = require("qrcode");
+const { PORT, getSettings, updateSettings } = require("./config");
+const {
+  listCustomers,
+  upsertCustomer,
+  recordVisit,
+  listOffers,
+  createOffer,
+  updateOffer,
+  listLogs,
+  addLog
+} = require("./store");
+const { getMenuSummary } = require("./menuLoader");
+const { generateHumanReply } = require("./aiResponder");
+const whatsapp = require("./whatsappClient");
+const {
+  processDueReviews,
+  broadcastOfferToAll,
+  runMonthEndReminders,
+  startSchedulers
+} = require("./scheduler");
+
+const app = express();
+app.use(express.json());
+app.use(express.static(path.join(__dirname, "..", "public")));
+
+app.get("/checkin", (_req, res) => {
+  res.sendFile(path.join(__dirname, "..", "public", "checkin.html"));
+});
+
+app.get("/health", (_req, res) => {
+  res.json({ ok: true, whatsapp: whatsapp.getStatus().status, uptimeSec: Math.round(process.uptime()) });
+});
+
+app.get("/api/status", (_req, res) => {
+  const settings = getSettings();
+  const customers = listCustomers();
+  const offers = listOffers();
+  const menu = getMenuSummary();
+  const wa = whatsapp.getStatus();
+
+  res.json({
+    whatsapp: wa,
+    stats: {
+      totalCustomers: customers.length,
+      activeCustomers: customers.filter((c) => !c.optedOut).length,
+      pendingReviews: customers.filter((c) => c.reviewDueAt && !c.reviewSentAt).length,
+      reviewsSent: customers.filter((c) => Boolean(c.reviewSentAt)).length,
+      totalOffers: offers.length,
+      totalDishes: menu.totalDishes
+    },
+    aiConfigured: Boolean(
+      (settings.aiProvider === "gemini" && settings.geminiApiKey) ||
+        (settings.aiProvider === "groq" && settings.groqApiKey)
+    ),
+    aiProvider: settings.aiProvider
+  });
+});
+
+app.get("/api/customers", (_req, res) => {
+  res.json({ customers: listCustomers() });
+});
+
+/**
+ * Log a customer restaurant visit (from Check-in QR page, staff dashboard, or POS/Google Sheet webhook).
+ * Automatically captures customer & schedules Google Review notification.
+ */
+app.post("/api/visits", (req, res) => {
+  try {
+    const { phone, name, source, delayMinutes, sendReviewNow } = req.body || {};
+    const waitMins = sendReviewNow ? 0 : typeof delayMinutes === "number" ? delayMinutes : undefined;
+    const customer = recordVisit({
+      phone,
+      name,
+      source: source || "checkin",
+      delayMinutes: waitMins
+    });
+    addLog("visit", `Visit logged for ${customer.name} (${customer.phone}) via ${customer.source}`);
+
+    if (sendReviewNow) {
+      processDueReviews();
+    }
+
+    res.json({ ok: true, customer });
+  } catch (err) {
+    res.status(400).json({ ok: false, error: err.message });
+  }
+});
+
+/**
+ * Bulk import customers (e.g. from CSV/Google Sheet export).
+ */
+app.post("/api/customers/import", (req, res) => {
+  try {
+    const rows = Array.isArray(req.body?.customers) ? req.body.customers : [];
+    let imported = 0;
+    for (const row of rows) {
+      if (!row?.phone) continue;
+      upsertCustomer({ phone: row.phone, name: row.name || "Guest", source: "import" });
+      imported += 1;
+    }
+    addLog("import", `Imported ${imported} customer(s)`);
+    res.json({ ok: true, imported });
+  } catch (err) {
+    res.status(400).json({ ok: false, error: err.message });
+  }
+});
+
+app.get("/api/offers", (_req, res) => {
+  res.json({ offers: listOffers() });
+});
+
+app.post("/api/offers", (req, res) => {
+  try {
+    const { title, message, validUntil, sendNow } = req.body || {};
+    if (!title || !message) {
+      return res.status(400).json({ ok: false, error: "Title and message are required." });
+    }
+    const offer = createOffer({ title, message, validUntil });
+    addLog("offer", `Created offer "${offer.title}"`);
+
+    let broadcast = null;
+    if (sendNow) {
+      broadcast = broadcastOfferToAll(offer.id);
+    }
+
+    res.json({ ok: true, offer, broadcast });
+  } catch (err) {
+    res.status(400).json({ ok: false, error: err.message });
+  }
+});
+
+app.post("/api/offers/:id/broadcast", (req, res) => {
+  try {
+    const result = broadcastOfferToAll(req.params.id);
+    res.json({ ok: true, ...result });
+  } catch (err) {
+    res.status(400).json({ ok: false, error: err.message });
+  }
+});
+
+app.patch("/api/offers/:id", (req, res) => {
+  const updated = updateOffer(req.params.id, req.body || {});
+  if (!updated) return res.status(404).json({ ok: false, error: "Offer not found" });
+  res.json({ ok: true, offer: updated });
+});
+
+app.get("/api/reminders/month-end/preview", (_req, res) => {
+  res.json({ ok: true, ...runMonthEndReminders({ dryRun: true }) });
+});
+
+app.post("/api/reminders/month-end/send", (_req, res) => {
+  try {
+    const result = runMonthEndReminders({ dryRun: false });
+    res.json({ ok: true, ...result });
+  } catch (err) {
+    res.status(400).json({ ok: false, error: err.message });
+  }
+});
+
+app.post("/api/reviews/process", (_req, res) => {
+  const queued = processDueReviews();
+  res.json({ ok: true, queued });
+});
+
+app.post("/api/chat/test", async (req, res) => {
+  try {
+    const { message, name } = req.body || {};
+    if (!message) {
+      return res.status(400).json({ ok: false, error: "Message is required." });
+    }
+    const result = await generateHumanReply({
+      phone: null,
+      customerName: name || "राहुल",
+      userMessage: message
+    });
+    res.json({ ok: true, ...result });
+  } catch (err) {
+    res.status(500).json({ ok: false, error: err.message });
+  }
+});
+
+app.get("/api/chats/unread", async (req, res) => {
+  try {
+    const onlyUnread = req.query.onlyUnread === "true";
+    const unread = await whatsapp.getRecentUnreadChats(180, onlyUnread);
+    res.json({ ok: true, unread });
+  } catch (err) {
+    res.status(400).json({ ok: false, error: err.message });
+  }
+});
+
+app.post("/api/chats/unread/reply", async (req, res) => {
+  try {
+    const onlyUnread = req.body?.onlyUnread !== false;
+    const replied = await whatsapp.replyUnreadChats(180, onlyUnread);
+    res.json({ ok: true, count: replied.length, replied });
+  } catch (err) {
+    res.status(400).json({ ok: false, error: err.message });
+  }
+});
+
+app.post("/api/chats/:phone/reply", async (req, res) => {
+  try {
+    const result = await whatsapp.replyLastUserMessage(req.params.phone);
+    res.json({ ok: true, ...result });
+  } catch (err) {
+    res.status(400).json({ ok: false, error: err.message });
+  }
+});
+
+app.get("/api/settings", (_req, res) => {
+  const settings = getSettings();
+  res.json({
+    settings: {
+      ...settings,
+      geminiApiKey: settings.geminiApiKey ? "***configured***" : "",
+      groqApiKey: settings.groqApiKey ? "***configured***" : ""
+    }
+  });
+});
+
+app.post("/api/settings", (req, res) => {
+  const body = { ...(req.body || {}) };
+  if (body.geminiApiKey === "***configured***") delete body.geminiApiKey;
+  if (body.groqApiKey === "***configured***") delete body.groqApiKey;
+  const updated = updateSettings(body);
+  addLog("settings", "Automation settings updated");
+  res.json({ ok: true, settings: updated });
+});
+
+app.get("/api/checkin-qr", async (req, res) => {
+  const host = req.headers.host || `localhost:${PORT}`;
+  const checkinUrl = `http://${host}/checkin`;
+  const qrDataUrl = await QRCode.toDataURL(checkinUrl);
+  res.json({ ok: true, checkinUrl, qrDataUrl });
+});
+
+app.post("/api/whatsapp/pairing-code", async (req, res) => {
+  try {
+    const code = await whatsapp.requestPairingCode(req.body?.phone);
+    res.json({ ok: true, code });
+  } catch (err) {
+    res.status(400).json({ ok: false, error: err.message });
+  }
+});
+
+app.post("/api/whatsapp/restart", async (req, res) => {
+  try {
+    const { headless = true, clearSession = false } = req.body || {};
+    await whatsapp.restart({ headless: Boolean(headless), clearSession: Boolean(clearSession) });
+    res.json({ ok: true, whatsapp: whatsapp.getStatus() });
+  } catch (err) {
+    res.status(500).json({ ok: false, error: err.message });
+  }
+});
+
+app.get("/api/logs", (_req, res) => {
+  res.json({ logs: listLogs(40) });
+});
+
+function startServer({ skipWhatsApp = false } = {}) {
+  startSchedulers();
+  if (!skipWhatsApp) {
+    whatsapp.start();
+  }
+  return app.listen(PORT, () => {
+    console.log(`\n🍽️  CHATKARA WhatsApp Automation running at http://localhost:${PORT}`);
+    console.log(`📲 Customer QR Check-in page: http://localhost:${PORT}/checkin\n`);
+  });
+}
+
+if (require.main === module) {
+  process.on("unhandledRejection", (err) => {
+    console.error("[Unhandled Rejection]", err?.message || err);
+  });
+  startServer({ skipWhatsApp: process.env.SKIP_WHATSAPP === "true" });
+}
+
+module.exports = { app, startServer };

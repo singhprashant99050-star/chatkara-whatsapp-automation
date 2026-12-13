@@ -1,0 +1,86 @@
+const fs = require("fs");
+const path = require("path");
+require("dotenv").config({ path: path.join(__dirname, "..", ".env") });
+
+const DATA_DIR = path.join(__dirname, "..", "data");
+const SETTINGS_FILE = path.join(DATA_DIR, "settings.json");
+
+const DEFAULT_SETTINGS = {
+  restaurantName: process.env.RESTAURANT_NAME || "CHATKARA",
+  restaurantHours: process.env.RESTAURANT_HOURS || "11:00 AM - 11:00 PM (Mon-Sun)",
+  restaurantLocation:
+    process.env.RESTAURANT_LOCATION ||
+    "Ground Floor, Plot No. 232, Rauniyar City Centre, Kishori Yadav Chowk, Ratu Road, Ranchi - 834001",
+  restaurantPhone: process.env.RESTAURANT_PHONE || "+91 93087 53934",
+  googleReviewUrl:
+    process.env.GOOGLE_REVIEW_URL || "https://g.page/r/YOUR_GOOGLE_REVIEW_LINK/review",
+  aiProvider: (process.env.AI_PROVIDER || "gemini").toLowerCase(),
+  geminiApiKey: process.env.GEMINI_API_KEY || "",
+  geminiModel: process.env.GEMINI_MODEL || "gemini-2.0-flash",
+  groqApiKey: process.env.GROQ_API_KEY || "",
+  groqModel: process.env.GROQ_MODEL || "llama-3.3-70b-versatile",
+  reviewDelayMinutes: Number(process.env.REVIEW_DELAY_MINUTES || 30),
+  defaultCountryCode: process.env.DEFAULT_COUNTRY_CODE || "91",
+  minSendDelayMs: Number(process.env.MIN_SEND_DELAY_MS || 7000),
+  maxSendDelayMs: Number(process.env.MAX_SEND_DELAY_MS || 14000),
+  autoReplyEnabled: true,
+  ownerTakeoverCooldownMinutes: 30,
+  monthEndReminderHour: 11,
+  reviewMessageTemplate:
+    "Hi {name}! 🙏 Thank you for dining with *{restaurant}*! We hope you loved the food. 😊\n\nIf you have 30 seconds, we'd really appreciate a quick Google Review:\n{reviewUrl}\n\nHope to see you again soon! 🍽️",
+  monthEndMessageTemplate:
+    "Hi {name}! 😊 We missed you at *{restaurant}* this month!\n\n{offerLine}Drop by soon or reply right here to book a table or order your favorites! 🍛✨"
+};
+
+function ensureDataDir() {
+  if (!fs.existsSync(DATA_DIR)) {
+    fs.mkdirSync(DATA_DIR, { recursive: true });
+  }
+}
+
+function getSettings() {
+  ensureDataDir();
+  if (!fs.existsSync(SETTINGS_FILE)) {
+    fs.writeFileSync(SETTINGS_FILE, JSON.stringify(DEFAULT_SETTINGS, null, 2), "utf8");
+    return { ...DEFAULT_SETTINGS };
+  }
+  try {
+    const saved = JSON.parse(fs.readFileSync(SETTINGS_FILE, "utf8"));
+    return { ...DEFAULT_SETTINGS, ...saved };
+  } catch {
+    return { ...DEFAULT_SETTINGS };
+  }
+}
+
+function updateSettings(patch) {
+  const current = getSettings();
+  const next = { ...current, ...patch };
+  ensureDataDir();
+  fs.writeFileSync(SETTINGS_FILE, JSON.stringify(next, null, 2), "utf8");
+  return next;
+}
+
+function detectBrowserExecutable() {
+  const envPath = process.env.CHROME_PATH || process.env.PUPPETEER_EXECUTABLE_PATH;
+  if (envPath && fs.existsSync(envPath)) {
+    return envPath;
+  }
+  const candidates = [
+    "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
+    "C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe",
+    "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe",
+    "C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe",
+    "/usr/bin/chromium",
+    "/usr/bin/chromium-browser",
+    "/usr/bin/google-chrome"
+  ];
+  return candidates.find((p) => fs.existsSync(p)) || undefined;
+}
+
+module.exports = {
+  DATA_DIR,
+  PORT: Number(process.env.PORT || 3000),
+  getSettings,
+  updateSettings,
+  detectBrowserExecutable
+};
