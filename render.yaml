@@ -1,0 +1,13 @@
+services:
+  - type: web
+    name: chatkara-whatsapp-automation
+    runtime: docker
+    plan: free
+    healthCheckPath: /health
+    envVars:
+      - key: PORT
+        value: 3000
+      - key: RESTAURANT_NAME
+        value: CHATKARA
+      - key: AI_PROVIDER
+        value: gemini
