@@ -149,7 +149,8 @@
       <h1>🍽️ CHATKARA — Free WhatsApp Automation</h1>
       <p>कस्टमर कैप्चर • ऑटो Google Review • ऑफर ब्रॉडकास्ट • महीने के अंत में रिमाइंडर • AI चैटबॉट</p>
     </div>
-    <div style="display:flex; align-items:center; gap:10px;">
+    <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+      <button type="button" id="headerBotToggleBtn" class="status-pill" style="border:none; cursor:pointer; background:#16a34a;">🤖 Chatbot: ON</button>
       <a href="/checkin" target="_blank" style="color:#fed7aa; font-size:13px; font-weight:700; text-decoration:none;">📲 Table Check-In Page ↗</a>
       <span id="waStatusPill" class="status-pill">Connecting...</span>
     </div>
@@ -267,6 +268,11 @@
       <div class="card">
         <h2>6. सेटिंग्स (Review लिंक &amp; फ्री AI Key)</h2>
         <form id="settingsForm">
+          <label for="setAutoReply">चैटबॉट ऑटो-रिप्लाई (ON / OFF)</label>
+          <select id="setAutoReply">
+            <option value="true">ON — चैटबॉट ग्राहकों को अपने आप रिप्लाई करेगा</option>
+            <option value="false">OFF — चैटबॉट बंद रहेगा (कोई ऑटो-रिप्लाई नहीं)</option>
+          </select>
           <label for="setReviewUrl">Google Review लिंक</label>
           <input id="setReviewUrl" type="url" placeholder="https://g.page/r/.../review" />
           <label for="setAiProvider">फ्री AI प्रोवाइडर</label>
@@ -377,6 +383,12 @@
         document.getElementById("statSentReviews").textContent = statusRes.stats.reviewsSent;
         document.getElementById("statDishes").textContent = statusRes.stats.totalDishes;
 
+        const botEnabled = statusRes.autoReplyEnabled !== false;
+        const botBtn = document.getElementById("headerBotToggleBtn");
+        botBtn.dataset.enabled = String(botEnabled);
+        botBtn.style.background = botEnabled ? "#16a34a" : "#dc2626";
+        botBtn.textContent = botEnabled ? "🤖 Chatbot: ON" : "⏸️ Chatbot: OFF";
+
         const qrBox = document.getElementById("qrBox");
         if (wa.status === "ready") {
           if (lastRenderedStatus !== "ready") {
@@ -483,11 +495,24 @@
 
     async function loadSettings() {
       const { settings } = await api("/api/settings");
+      document.getElementById("setAutoReply").value = String(settings.autoReplyEnabled !== false);
       document.getElementById("setReviewUrl").value = settings.googleReviewUrl || "";
       document.getElementById("setAiProvider").value = settings.aiProvider || "gemini";
       document.getElementById("setGeminiKey").value = settings.geminiApiKey || "";
       document.getElementById("setGroqKey").value = settings.groqApiKey || "";
     }
+
+    document.getElementById("headerBotToggleBtn").addEventListener("click", async () => {
+      const btn = document.getElementById("headerBotToggleBtn");
+      const currentlyOn = btn.dataset.enabled !== "false";
+      const next = !currentlyOn;
+      await api("/api/settings", {
+        method: "POST",
+        body: JSON.stringify({ autoReplyEnabled: next })
+      });
+      document.getElementById("setAutoReply").value = String(next);
+      loadDashboard();
+    });
 
     async function submitVisit(sendReviewNow) {
       const msg = document.getElementById("visitMsg");
@@ -593,6 +618,7 @@
         await api("/api/settings", {
           method: "POST",
           body: JSON.stringify({
+            autoReplyEnabled: document.getElementById("setAutoReply").value === "true",
             googleReviewUrl: document.getElementById("setReviewUrl").value,
             aiProvider: document.getElementById("setAiProvider").value,
             geminiApiKey: document.getElementById("setGeminiKey").value,
