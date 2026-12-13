@@ -19,11 +19,12 @@ const DEFAULT_SETTINGS = {
   geminiModel: process.env.GEMINI_MODEL || "gemini-3.8-flash",
   groqApiKey: process.env.GROQ_API_KEY || "",
   groqModel: process.env.GROQ_MODEL || "llama-3.3-70b-versatile",
-  reviewDelayMinutes: Number(process.env.REVIEW_DELAY_MINUTES || 30),
+  reviewDelayMinutes: Number(process.env.REVIEW_DELAY_MINUTES || 5),
   defaultCountryCode: process.env.DEFAULT_COUNTRY_CODE || "91",
   minSendDelayMs: Number(process.env.MIN_SEND_DELAY_MS || 7000),
   maxSendDelayMs: Number(process.env.MAX_SEND_DELAY_MS || 14000),
   autoReplyEnabled: true,
+  welcomeOnVisit: true,
   ownerTakeoverCooldownMinutes: 30,
   monthEndReminderHour: 11,
   reviewMessageTemplate:

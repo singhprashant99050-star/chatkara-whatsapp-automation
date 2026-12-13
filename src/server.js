@@ -80,6 +80,16 @@ app.post("/api/visits", (req, res) => {
     });
     addLog("visit", `Visit logged for ${customer.name} (${customer.phone}) via ${customer.source}`);
 
+    const settings = getSettings();
+    if (!sendReviewNow && settings.welcomeOnVisit !== false && whatsapp.getStatus().status === "ready") {
+      const guest = customer.name && customer.name !== "Guest" ? `, ${customer.name}` : "";
+      whatsapp.enqueueMessage({
+        phone: customer.phone,
+        text: `Welcome to *${settings.restaurantName}*${guest}! 🍽️😊 We're delighted to have you with us today. Feel free to reply here anytime for our menu, specials, or table bookings!`,
+        reason: "Welcome Message"
+      });
+    }
+
     if (sendReviewNow) {
       processDueReviews();
     }
