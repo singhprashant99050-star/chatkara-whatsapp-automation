@@ -1,13 +1,11 @@
 const fs = require("fs");
 const path = require("path");
-const { execFileSync } = require("child_process");
-const { Client, LocalAuth } = require("whatsapp-web.js");
+const pino = require("pino");
 const QRCode = require("qrcode");
 const qrcodeTerminal = require("qrcode-terminal");
-const { getSettings, detectBrowserExecutable } = require("./config");
+const { getSettings } = require("./config");
 const {
   normalizePhone,
-  toChatId,
   findCustomer,
   upsertCustomer,
   updateCustomerFields,
@@ -17,25 +15,70 @@ const {
 const { generateHumanReply } = require("./aiResponder");
 
 const AUTH_DATA_PATH = path.join(__dirname, "..", ".wwebjs_auth");
+const MAIN_AUTH_DIR = path.join(AUTH_DATA_PATH, "baileys-main");
 
-class SafeLocalAuth extends LocalAuth {
-  async logout() {
-    try {
-      await super.logout();
-    } catch (err) {
-      const msg = String(err?.message || err);
-      if (msg.includes("EBUSY") || msg.includes("EPERM")) {
-        console.warn("[WhatsApp] Ignored locked session file during logout:", msg);
-        return;
-      }
-      throw err;
-    }
+let baileysPromise = null;
+function loadBaileys() {
+  if (!baileysPromise) {
+    baileysPromise = import("@whiskeysockets/baileys");
+  }
+  return baileysPromise;
+}
+
+function wait(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function normalizeJid(raw) {
+  const val = String(raw || "").trim();
+  if (!val) return "";
+  if (val.endsWith("@c.us")) return val.replace(/@c\.us$/, "@s.whatsapp.net");
+  if (val.includes("@")) return val;
+  const digits = normalizePhone(val);
+  return digits ? `${digits}@s.whatsapp.net` : "";
+}
+
+function extractMessageText(message) {
+  if (!message || typeof message !== "object") return "";
+  return String(
+    message.conversation ||
+      message.extendedTextMessage?.text ||
+      message.imageMessage?.caption ||
+      message.videoMessage?.caption ||
+      message.ephemeralMessage?.message?.conversation ||
+      message.ephemeralMessage?.message?.extendedTextMessage?.text ||
+      ""
+  ).trim();
+}
+
+function hasAnyMedia(message) {
+  if (!message || typeof message !== "object") return false;
+  return Boolean(
+    message.imageMessage ||
+      message.videoMessage ||
+      message.audioMessage ||
+      message.documentMessage ||
+      message.stickerMessage
+  );
+}
+
+function removeDirSafe(dirPath) {
+  if (!fs.existsSync(dirPath)) return;
+  try {
+    fs.rmSync(dirPath, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  } catch (err) {
+    const msg = String(err?.message || err);
+    if (!msg.includes("EBUSY") && !msg.includes("EPERM")) throw err;
   }
 }
 
 class WhatsAppService {
   constructor() {
     this.client = null;
+    this.connecting = false;
+    this.stopping = false;
+    this.reconnectTimer = null;
+    this.retryCount = 0;
     this.status = "stopped"; // stopped | initializing | qr | authenticated | ready | disconnected | error
     this.qrText = null;
     this.qrDataUrl = null;
@@ -47,9 +90,9 @@ class WhatsAppService {
     this.queue = [];
     this.processingQueue = false;
     this.restarting = false;
-    this.lastRestartAt = 0;
     this.pendingBotSends = new Set();
     this.repliedMessageIds = new Set();
+    this.recentUnreplied = new Map();
   }
 
   getStatus() {
@@ -66,139 +109,161 @@ class WhatsAppService {
   }
 
   start({ headless = true } = {}) {
-    if (this.client) return;
+    if (this.client || this.connecting) return;
+
+    if (this.reconnectTimer) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
 
     this.headless = Boolean(headless);
-    const executablePath = detectBrowserExecutable();
+    this.connecting = true;
+    this.stopping = false;
     this.status = "initializing";
     this.lastError = null;
     this.qrDataUrl = null;
     this.qrText = null;
     this.pairingCode = null;
 
-    const client = new Client({
-      authStrategy: new SafeLocalAuth({
-        dataPath: AUTH_DATA_PATH
-      }),
-      userAgent:
-        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
-      puppeteer: {
-        headless: this.headless,
-        executablePath,
-        args: [
-          "--no-sandbox",
-          "--disable-setuid-sandbox",
-          "--disable-dev-shm-usage",
-          "--disable-gpu"
-        ]
-      }
-    });
-
-    this.client = client;
-
-    client.on("qr", async (qr) => {
-      if (this.client !== client) return;
-      this.status = "qr";
-      this.qrText = qr;
-      this.qrUpdatedAt = new Date().toISOString();
-      try {
-        this.qrDataUrl = await QRCode.toDataURL(qr, {
-          width: 320,
-          margin: 4,
-          errorCorrectionLevel: "M",
-          color: { dark: "#000000", light: "#ffffff" }
-        });
-      } catch {
-        this.qrDataUrl = null;
-      }
-      console.log("\n[WhatsApp] Scan this QR code in WhatsApp -> Linked Devices:");
-      qrcodeTerminal.generate(qr, { small: true });
-      addLog("whatsapp", "New QR code generated — waiting for scan");
-    });
-
-    client.on("code", (code) => {
-      if (this.client !== client) return;
-      const formatted = code && code.length === 8 ? `${code.slice(0, 4)}-${code.slice(4)}` : code;
-      this.pairingCode = formatted;
-      addLog("whatsapp", `Pairing code generated: ${formatted}`);
-    });
-
-    client.on("authenticated", () => {
-      if (this.client !== client) return;
-      this.status = "authenticated";
-      this.lastError = null;
-      this.qrText = null;
-      this.qrDataUrl = null;
-      this.pairingCode = null;
-      addLog("whatsapp", "WhatsApp authenticated — loading chats...");
-    });
-
-    client.on("ready", () => {
-      if (this.client !== client) return;
-      this.status = "ready";
-      this.lastError = null;
-      this.qrText = null;
-      this.qrDataUrl = null;
-      this.pairingCode = null;
-      this.connectedPhone = client.info?.wid?.user || "Connected";
-      console.log(`[WhatsApp] Ready! Connected as ${this.connectedPhone}`);
-      addLog("whatsapp", `WhatsApp connected (${this.connectedPhone})`);
-      this.processQueue();
-    });
-
-    client.on("auth_failure", (msg) => {
-      if (this.client !== client) return;
+    this._initSocket().catch((err) => {
+      this.connecting = false;
+      if (this.stopping) return;
+      const msg = String(err?.message || err);
       this.status = "error";
-      this.lastError = `Auth failure: ${msg}`;
-      addLog("error", "WhatsApp authentication failed", { msg });
-    });
-
-    client.on("disconnected", (reason) => {
-      if (this.client !== client) return;
-      this.status = "disconnected";
-      this.connectedPhone = null;
-      this.lastError = String(reason || "Disconnected");
-      addLog("whatsapp", `WhatsApp disconnected: ${reason}`);
-    });
-
-    client.on("change_state", (state) => {
-      if (this.client !== client) return;
-      if (state === "CONFLICT" && typeof client.takeOver === "function") {
-        client.takeOver().catch(() => {});
-      }
-    });
-
-    client.on("message_create", (msg) => {
-      if (this.client !== client || !msg.fromMe) return;
-      const sendKey = `${msg.to}::${msg.body}`;
-      if (this.pendingBotSends.has(sendKey)) {
-        this.pendingBotSends.delete(sendKey);
-        return;
-      }
-      if (!msg.to || msg.to.endsWith("@g.us")) return;
-      const phone = normalizePhone(msg.to.replace(/@.*/, ""));
-      if (phone) {
-        updateCustomerFields(phone, { lastOwnerReplyAt: new Date().toISOString() });
-      }
-    });
-
-    client.on("message", async (msg) => {
-      if (this.client !== client) return;
-      try {
-        await this.handleIncomingMessage(msg);
-      } catch (err) {
-        console.error("[WhatsApp incoming error]", err);
-        addLog("error", "Failed to handle incoming WhatsApp message", { error: err.message });
-      }
-    });
-
-    client.initialize().catch((err) => {
-      if (this.client !== client) return;
-      this.status = "error";
-      this.lastError = err.message;
+      this.lastError = msg;
       this.client = null;
-      console.error("[WhatsApp init error]", err.message);
-      addLog("error", "WhatsApp initialization failed", { error: err.message });
+      console.error("[WhatsApp init error]", msg);
+      addLog("error", "WhatsApp initialization failed", { error: msg });
+    });
+  }
+
+  async _initSocket() {
+    const {
+      default: makeWASocket,
+      useMultiFileAuthState,
+      DisconnectReason,
+      fetchLatestBaileysVersion,
+      Browsers
+    } = await loadBaileys();
+
+    fs.mkdirSync(MAIN_AUTH_DIR, { recursive: true });
+    const { state, saveCreds } = await useMultiFileAuthState(MAIN_AUTH_DIR);
+    const { version } = await fetchLatestBaileysVersion().catch(() => ({
+      version: [2, 3000, 1027934701]
+    }));
+
+    if (this.stopping) {
+      this.connecting = false;
+      return;
+    }
+
+    const sock = makeWASocket({
+      version,
+      auth: state,
+      logger: pino({ level: "silent" }),
+      printQRInTerminal: false,
+      browser: Browsers.macOS("Chrome"),
+      markOnlineOnConnect: false,
+      syncFullHistory: false
+    });
+
+    if (this.stopping) {
+      this.connecting = false;
+      try {
+        sock.end(undefined);
+      } catch {
+        // ignore
+      }
+      return;
+    }
+
+    this.client = sock;
+    this.connecting = false;
+
+    sock.ev.on("creds.update", saveCreds);
+
+    sock.ev.on("connection.update", async (update) => {
+      if (this.client !== sock || this.stopping) return;
+
+      if (update.qr) {
+        this.status = "qr";
+        this.qrText = update.qr;
+        this.qrUpdatedAt = new Date().toISOString();
+        this.lastError = null;
+        this.retryCount = 0;
+        try {
+          this.qrDataUrl = await QRCode.toDataURL(update.qr, {
+            width: 320,
+            margin: 4,
+            errorCorrectionLevel: "M",
+            color: { dark: "#000000", light: "#ffffff" }
+          });
+        } catch {
+          this.qrDataUrl = null;
+        }
+        console.log("\n[WhatsApp] Scan this QR code in WhatsApp -> Linked Devices:");
+        qrcodeTerminal.generate(update.qr, { small: true });
+        addLog("whatsapp", "New QR code generated — waiting for scan");
+      }
+
+      if (update.connection === "open") {
+        this.status = "ready";
+        this.lastError = null;
+        this.qrText = null;
+        this.qrDataUrl = null;
+        this.pairingCode = null;
+        this.retryCount = 0;
+        this.connectedPhone = String(sock.user?.id || "").split(":")[0].split("@")[0] || "Connected";
+        console.log(`[WhatsApp] Ready! Connected as ${this.connectedPhone}`);
+        addLog("whatsapp", `WhatsApp connected (${this.connectedPhone})`);
+        this.processQueue();
+      }
+
+      if (update.connection === "close") {
+        const statusCode = update.lastDisconnect?.error?.output?.statusCode;
+        const errMsg = update.lastDisconnect?.error?.message || "Disconnected";
+        this.client = null;
+
+        if (statusCode === DisconnectReason.loggedOut) {
+          this.status = "disconnected";
+          this.connectedPhone = null;
+          this.qrDataUrl = null;
+          this.qrText = null;
+          this.pairingCode = null;
+          this.lastError = "WhatsApp logged out — scan QR again";
+          addLog("whatsapp", "WhatsApp disconnected: LOGOUT");
+          removeDirSafe(MAIN_AUTH_DIR);
+          return;
+        }
+
+        if ((this.retryCount || 0) < 10) {
+          this.retryCount = (this.retryCount || 0) + 1;
+          this.status = sock.authState?.creds?.registered ? "authenticated" : "initializing";
+          this.reconnectTimer = setTimeout(() => {
+            this.reconnectTimer = null;
+            if (!this.stopping) {
+              this.start({ headless: this.headless });
+            }
+          }, 1200);
+        } else {
+          this.status = "error";
+          this.lastError = errMsg;
+          addLog("error", "WhatsApp connection closed", { error: errMsg });
+        }
+      }
+    });
+
+    sock.ev.on("messages.upsert", async (upsert) => {
+      if (this.client !== sock || this.stopping || upsert?.type !== "notify") return;
+
+      for (const msg of upsert.messages || []) {
+        try {
+          await this.handleIncomingMessage(msg);
+        } catch (err) {
+          console.error("[WhatsApp incoming error]", err.message);
+          addLog("error", "Failed to handle incoming WhatsApp message", { error: err.message });
+        }
+      }
     });
   }
 
@@ -207,27 +272,23 @@ class WhatsAppService {
     this.restarting = true;
 
     try {
-      const oldClient = this.client;
+      this.stopping = true;
+      this.connecting = false;
+      if (this.reconnectTimer) {
+        clearTimeout(this.reconnectTimer);
+        this.reconnectTimer = null;
+      }
+
+      const oldSock = this.client;
       this.client = null;
-      if (oldClient) {
-        const browserPid = oldClient.pupBrowser?.process?.()?.pid;
-        try {
-          await Promise.race([oldClient.destroy(), wait(3000)]);
-        } catch {
-          // ignore destroy timeout/errors during reset
+      if (oldSock) {
+        if (clearSession) {
+          await Promise.race([oldSock.logout(), wait(2500)]).catch(() => {});
         }
-        if (browserPid) {
-          try {
-            if (process.platform === "win32") {
-              execFileSync("taskkill", ["/PID", String(browserPid), "/T", "/F"], {
-                stdio: "ignore"
-              });
-            } else {
-              process.kill(browserPid, "SIGKILL");
-            }
-          } catch {
-            // ignore if process already exited
-          }
+        try {
+          oldSock.end(undefined);
+        } catch {
+          // ignore
         }
       }
 
@@ -237,23 +298,15 @@ class WhatsAppService {
       this.pairingCode = null;
       this.connectedPhone = null;
       this.lastError = null;
+      this.retryCount = 0;
 
-      await wait(800);
-
-      if (clearSession && fs.existsSync(AUTH_DATA_PATH)) {
-        try {
-          fs.rmSync(AUTH_DATA_PATH, {
-            recursive: true,
-            force: true,
-            maxRetries: 5,
-            retryDelay: 250
-          });
-          addLog("whatsapp", "Cleared saved WhatsApp session");
-        } catch (err) {
-          addLog("error", "Could not delete old session folder cleanly", { error: err.message });
-        }
+      if (clearSession) {
+        removeDirSafe(MAIN_AUTH_DIR);
+        removeDirSafe(path.join(AUTH_DATA_PATH, "session"));
+        addLog("whatsapp", "Cleared saved WhatsApp session");
       }
 
+      await wait(400);
       this.start({ headless });
     } finally {
       this.restarting = false;
@@ -265,65 +318,99 @@ class WhatsAppService {
     if (!phone || phone.length < 10) {
       throw new Error("कृपया सही 10 अंकों का WhatsApp नंबर डालें।");
     }
-    if (!this.client || !this.client.pupPage) {
-      throw new Error("WhatsApp ब्राउज़र अभी लोड हो रहा है—10 सेकंड बाद फिर प्रयास करें।");
+    if (!this.client) {
+      throw new Error("WhatsApp कनेक्ट हो रहा है—3 सेकंड बाद फिर प्रयास करें।");
     }
-    if (this.status === "ready") {
+    if (this.status === "ready" || this.client.authState?.creds?.registered) {
       throw new Error("WhatsApp पहले से कनेक्ट है।");
     }
-    const code = await this.client.requestPairingCode(phone, true);
+    const code = await this.client.requestPairingCode(phone);
     const formatted = code && code.length === 8 ? `${code.slice(0, 4)}-${code.slice(4)}` : code;
     this.pairingCode = formatted;
+    addLog("whatsapp", `Pairing code generated: ${formatted}`);
     return formatted;
   }
 
   async handleIncomingMessage(msg) {
-    if (!msg.from || msg.from === "status@broadcast" || msg.from.endsWith("@g.us")) return;
-    if (msg.fromMe) return;
+    const remoteJid = msg?.key?.remoteJid;
+    if (!msg?.message || !remoteJid || remoteJid === "status@broadcast" || remoteJid.endsWith("@g.us") || remoteJid.endsWith("@broadcast")) {
+      return;
+    }
 
-    const body = String(msg.body || "").trim();
-    const contact = await msg.getContact().catch(() => null);
-    const rawNumber = contact?.number || msg.from.replace(/@.*/, "");
-    const phone = normalizePhone(rawNumber);
-    const displayName = contact?.pushname || contact?.name || "Guest";
+    const body = extractMessageText(msg.message);
+
+    if (msg.key?.fromMe) {
+      const sendKey = `${remoteJid}::${body}`;
+      if (this.pendingBotSends.has(sendKey)) {
+        this.pendingBotSends.delete(sendKey);
+        return;
+      }
+      const rawOwnerTarget = String(msg.key?.remoteJidAlt || remoteJid).replace(/@.*/, "");
+      const ownerTargetPhone = normalizePhone(rawOwnerTarget);
+      if (ownerTargetPhone) {
+        updateCustomerFields(ownerTargetPhone, { lastOwnerReplyAt: new Date().toISOString() });
+      }
+      return;
+    }
+
+    const rawNumber = String(msg.key?.remoteJidAlt || remoteJid).replace(/@.*/, "");
+    const phone = normalizePhone(rawNumber) || rawNumber;
+    const displayName = msg.pushName || "Guest";
+    const msgId = msg.key?.id;
+
+    if (msgId && this.repliedMessageIds.has(msgId)) return;
 
     if (!body) {
-      if (msg.hasMedia) {
-        await this.sendDirect(
-          msg.from,
-          "Thanks for reaching out to *CHATKARA*! 😊 Please send a text message (such as a dish name, offer inquiry, or table booking) so I can help right away."
-        );
+      if (hasAnyMedia(msg.message)) {
+        const mediaReply =
+          getSettings().botMode === "personal"
+            ? "Got it! Please drop a text message so I can reply properly 😊"
+            : "Thanks for reaching out to *CHATKARA*! 😊 Please send a text message (such as a dish name, offer inquiry, or table booking) so I can help right away.";
+        await this.sendDirect(remoteJid, mediaReply);
+        if (msgId) this.repliedMessageIds.add(msgId);
         addLog("chat", `Replied to media-only message from ${displayName} (${phone})`);
       }
       return;
     }
 
     if (/^(stop|unsubscribe|band karo|opt\s*out)$/i.test(body)) {
-      upsertCustomer({ phone, name: displayName, source: "whatsapp", optedOut: true });
+      upsertCustomer({ phone, chatId: remoteJid, name: displayName, source: "whatsapp", optedOut: true });
       await this.sendDirect(
-        msg.from,
+        remoteJid,
         "Got it! You've been unsubscribed from automated offers and reminders. Reply 'START' anytime if you'd like to rejoin. 🙏"
       );
+      if (msgId) this.repliedMessageIds.add(msgId);
       addLog("optout", `Customer ${phone} opted out`);
       return;
     }
 
     if (/^(start|subscribe)$/i.test(body)) {
-      upsertCustomer({ phone, name: displayName, source: "whatsapp", optedOut: false });
+      upsertCustomer({ phone, chatId: remoteJid, name: displayName, source: "whatsapp", optedOut: false });
       await this.sendDirect(
-        msg.from,
+        remoteJid,
         "Welcome back to *CHATKARA*! 😊 You'll now receive our latest offers and updates."
       );
+      if (msgId) this.repliedMessageIds.add(msgId);
       return;
     }
 
     const customer = upsertCustomer({
       phone,
-      chatId: msg.from,
+      chatId: remoteJid,
       name: displayName,
       source: "whatsapp"
     });
     appendConversation(phone, "user", body);
+
+    this.recentUnreplied.set(phone, {
+      chatId: remoteJid,
+      msgId,
+      phone,
+      name: customer.name,
+      unreadCount: 1,
+      lastMessage: body,
+      at: new Date().toISOString()
+    });
 
     const settings = getSettings();
     if (!settings.autoReplyEnabled) return;
@@ -337,9 +424,8 @@ class WhatsAppService {
       }
     }
 
-    const chat = await msg.getChat().catch(() => null);
-    if (chat) {
-      await chat.sendStateTyping().catch(() => {});
+    if (this.client) {
+      await this.client.sendPresenceUpdate("composing", remoteJid).catch(() => {});
     }
 
     const { reply, engine } = await generateHumanReply({
@@ -348,88 +434,62 @@ class WhatsAppService {
       userMessage: body
     });
 
-    await wait(900 + Math.floor(Math.random() * 1200));
-    await this.sendDirect(msg.from, reply);
-    if (msg.id?._serialized) {
-      this.repliedMessageIds.add(msg.id._serialized);
+    await wait(600 + Math.floor(Math.random() * 700));
+    await this.sendDirect(remoteJid, reply);
+    if (this.client) {
+      await this.client.sendPresenceUpdate("paused", remoteJid).catch(() => {});
     }
+
+    if (msgId) {
+      this.repliedMessageIds.add(msgId);
+      if (this.repliedMessageIds.size > 500) {
+        const first = this.repliedMessageIds.values().next().value;
+        this.repliedMessageIds.delete(first);
+      }
+    }
+    this.recentUnreplied.delete(phone);
     appendConversation(phone, "assistant", reply);
     addLog("chat", `Auto-replied to ${customer.name} (${phone}) via ${engine}`);
   }
 
-  async getRecentUnreadChats(maxAgeMinutes = 120, onlyUnread = false) {
-    if (!this.client || this.status !== "ready" || !this.client.pupPage) {
-      throw new Error("WhatsApp is not connected yet");
-    }
+  async getRecentUnreadChats(maxAgeMinutes = 120) {
     const cutoffMs = Date.now() - maxAgeMinutes * 60 * 1000;
-    const chats = await this.client.getChats();
-    const results = [];
-
-    for (const chat of chats) {
-      if (!chat?.id?._serialized || chat.isGroup || chat.id._serialized === "status@broadcast") {
-        continue;
-      }
-      const lastMsg = chat.lastMessage;
-      const msgTimeMs = lastMsg?.timestamp ? lastMsg.timestamp * 1000 : 0;
-      if (!lastMsg || lastMsg.fromMe) continue;
-      if (onlyUnread && (chat.unreadCount || 0) <= 0) continue;
-      if (msgTimeMs && msgTimeMs < cutoffMs) continue;
-      const msgId = lastMsg.id?._serialized;
-      if (msgId && this.repliedMessageIds.has(msgId)) continue;
-
-      results.push({
-        chatId: chat.id._serialized,
-        msgId,
-        phone: normalizePhone(chat.id.user),
-        name: chat.name || "Guest",
-        unreadCount: chat.unreadCount || 0,
-        lastMessage: String(lastMsg.body || "").trim(),
-        at: msgTimeMs ? new Date(msgTimeMs).toISOString() : null
-      });
+    const items = [];
+    for (const item of this.recentUnreplied.values()) {
+      const atMs = item.at ? new Date(item.at).getTime() : 0;
+      if (atMs >= cutoffMs) items.push(item);
     }
-    return results;
+    return items;
   }
 
-  async replyUnreadChats(maxAgeMinutes = 120, onlyUnread = false) {
+  async replyUnreadChats(maxAgeMinutes = 120) {
     const settings = getSettings();
-    if (!settings.autoReplyEnabled) return [];
+    if (!settings.autoReplyEnabled || this.status !== "ready") return [];
 
-    const unread = await this.getRecentUnreadChats(maxAgeMinutes, onlyUnread);
+    const unread = await this.getRecentUnreadChats(maxAgeMinutes);
     const replied = [];
     for (const item of unread) {
       if (!item.lastMessage) continue;
-      const customer = upsertCustomer({
-        phone: item.phone,
-        chatId: item.chatId,
-        name: item.name,
-        source: "whatsapp"
-      });
-      if (customer.optedOut) continue;
-      if (customer.lastOwnerReplyAt) {
-        const elapsedMins =
-          (Date.now() - new Date(customer.lastOwnerReplyAt).getTime()) / (60 * 1000);
-        if (elapsedMins < settings.ownerTakeoverCooldownMinutes) continue;
-      }
+      const customer = findCustomer(item.phone);
+      if (customer?.optedOut) continue;
 
-      if (item.msgId) {
-        this.repliedMessageIds.add(item.msgId);
-      }
-      appendConversation(item.phone, "user", item.lastMessage);
       const { reply, engine } = await generateHumanReply({
         phone: item.phone,
-        customerName: customer.name,
+        customerName: item.name,
         userMessage: item.lastMessage
       });
       await this.sendDirect(item.chatId, reply);
+      if (item.msgId) this.repliedMessageIds.add(item.msgId);
+      this.recentUnreplied.delete(item.phone);
       appendConversation(item.phone, "assistant", reply);
-      addLog("chat", `Auto-replied (unread catchup) to ${customer.name} (${item.phone}) via ${engine}`);
+      addLog("chat", `Auto-replied (catchup) to ${item.name} (${item.phone}) via ${engine}`);
       replied.push({ phone: item.phone, chatId: item.chatId, userMessage: item.lastMessage, reply });
     }
     return replied;
   }
 
   async replyLastUserMessage(rawPhone) {
-    if (!this.client || this.status !== "ready" || !this.client.pupPage) {
+    if (!this.client || this.status !== "ready") {
       throw new Error("WhatsApp is not connected yet");
     }
     const phone = normalizePhone(rawPhone);
@@ -441,71 +501,34 @@ class WhatsAppService {
     const lastMsg = [...history].reverse().find((m) => m.role === "user");
     if (!lastMsg) throw new Error("No customer message found to reply to");
 
-    let targetChatId = customer.chatId;
-    if (!targetChatId) {
-      const chats = await this.client.getChats().catch(() => []);
-      const matched = chats.find((c) => c.id?.user === phone);
-      targetChatId = matched?.id?._serialized || toChatId(phone);
-    }
-
+    const targetChatId = normalizeJid(customer.chatId || phone);
     updateCustomerFields(phone, { lastOwnerReplyAt: null, chatId: targetChatId });
+
     const { reply, engine } = await generateHumanReply({
       phone,
       customerName: customer.name,
       userMessage: lastMsg.text
     });
     await this.sendDirect(targetChatId, reply);
+    this.recentUnreplied.delete(phone);
     appendConversation(phone, "assistant", reply);
     addLog("chat", `Replied to pending message from ${customer.name} (${phone}) via ${engine}`);
     return { phone, chatId: targetChatId, reply, engine };
   }
 
   async ensureHealthyConnection() {
-    if (!this.client || this.status !== "ready") return false;
-    if (!this.client.pupPage || this.client.pupPage.isClosed()) {
-      await this.recoverFromDetachedSession("pupPage closed");
-      return false;
-    }
-    try {
-      await this.client.pupPage.evaluate(() => Boolean(window.WWebJS));
-      return true;
-    } catch (err) {
-      const msg = String(err?.message || err);
-      if (
-        msg.includes("detached Frame") ||
-        msg.includes("Session closed") ||
-        msg.includes("Target closed") ||
-        msg.includes("Execution context was destroyed")
-      ) {
-        await this.recoverFromDetachedSession(msg);
-      }
-      return false;
-    }
-  }
-
-  async recoverFromDetachedSession(reason) {
-    const now = Date.now();
-    if (this.restarting || now - this.lastRestartAt < 30000) return;
-    this.lastRestartAt = now;
-    console.warn("[WhatsApp] Recovering session after browser frame disconnect:", reason);
-    addLog("whatsapp", "Recovering WhatsApp session automatically after sleep/disconnect");
-    await this.restart({ headless: this.headless, clearSession: false });
+    return Boolean(this.client && this.status === "ready");
   }
 
   async sendDirect(chatId, text) {
-    if (!this.client || this.status !== "ready" || !this.client.pupPage) {
+    if (!this.client || this.status !== "ready") {
       throw new Error("WhatsApp is not connected yet");
     }
-    const sendKey = `${chatId}::${text}`;
+    const targetJid = normalizeJid(chatId);
+    const sendKey = `${targetJid}::${text}`;
     this.pendingBotSends.add(sendKey);
     try {
-      return await this.client.sendMessage(chatId, text);
-    } catch (err) {
-      const msg = String(err?.message || err);
-      if (msg.includes("detached Frame") || msg.includes("Target closed")) {
-        this.recoverFromDetachedSession(msg);
-      }
-      throw err;
+      return await this.client.sendMessage(targetJid, { text });
     } finally {
       setTimeout(() => this.pendingBotSends.delete(sendKey), 2500);
     }
@@ -513,11 +536,11 @@ class WhatsAppService {
 
   enqueueMessage({ phone, chatId: explicitChatId, text, reason = "automation", onSent, onError }) {
     const customer = findCustomer(phone);
-    const chatId = explicitChatId || customer?.chatId || toChatId(phone);
-    if (!chatId || !text) return false;
+    const targetJid = normalizeJid(explicitChatId || customer?.chatId || phone);
+    if (!targetJid || !text) return false;
     this.queue.push({
       phone: normalizePhone(phone),
-      chatId,
+      chatId: targetJid,
       text,
       reason,
       onSent,
@@ -569,10 +592,6 @@ class WhatsAppService {
       this.processingQueue = false;
     }
   }
-}
-
-function wait(ms) {
-  return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 module.exports = new WhatsAppService();

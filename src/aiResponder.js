@@ -56,6 +56,7 @@ async function callGeminiFree({ apiKey, model, systemPrompt, history, userMessag
   const res = await fetch(url, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
+    signal: AbortSignal.timeout(12000),
     body: JSON.stringify({
       systemInstruction: { parts: [{ text: systemPrompt }] },
       contents,
@@ -95,6 +96,7 @@ async function callGroqFree({ apiKey, model, systemPrompt, history, userMessage 
       "Content-Type": "application/json",
       Authorization: `Bearer ${apiKey}`
     },
+    signal: AbortSignal.timeout(12000),
     body: JSON.stringify({
       model,
       messages,
