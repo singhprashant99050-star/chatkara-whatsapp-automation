@@ -15,6 +15,7 @@ const {
 const { getMenuSummary } = require("./menuLoader");
 const { generateHumanReply } = require("./aiResponder");
 const whatsapp = require("./whatsappClient");
+const { setupAuthRoutes, refreshAuthCookie } = require("./authMiddleware");
 const {
   processDueReviews,
   broadcastOfferToAll,
@@ -24,7 +25,17 @@ const {
 
 const app = express();
 app.use(express.json());
-app.use(express.static(path.join(__dirname, "..", "public")));
+const publicDir = path.join(__dirname, "..", "public");
+setupAuthRoutes(app, publicDir, { allowPublicCheckin: true });
+app.use(
+  express.static(publicDir, {
+    etag: false,
+    lastModified: false,
+    setHeaders: (res) => {
+      res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, proxy-revalidate");
+    }
+  })
+);
 
 app.get("/checkin", (_req, res) => {
   res.sendFile(path.join(__dirname, "..", "public", "checkin.html"));
@@ -228,7 +239,8 @@ app.get("/api/settings", (_req, res) => {
     settings: {
       ...settings,
       geminiApiKey: settings.geminiApiKey ? "***configured***" : "",
-      groqApiKey: settings.groqApiKey ? "***configured***" : ""
+      groqApiKey: settings.groqApiKey ? "***configured***" : "",
+      dashboardPassword: "***configured***"
     }
   });
 });
@@ -237,14 +249,32 @@ app.post("/api/settings", (req, res) => {
   const body = { ...(req.body || {}) };
   if (body.geminiApiKey === "***configured***") delete body.geminiApiKey;
   if (body.groqApiKey === "***configured***") delete body.groqApiKey;
+  const newPass = typeof body.dashboardPassword === "string" ? body.dashboardPassword.trim() : "";
+  if (!newPass || newPass === "***configured***") {
+    delete body.dashboardPassword;
+  } else {
+    body.dashboardPassword = newPass;
+  }
   const updated = updateSettings(body);
+  if (body.dashboardPassword) {
+    refreshAuthCookie(req, res);
+  }
   addLog("settings", "Automation settings updated");
-  res.json({ ok: true, settings: updated });
+  res.json({
+    ok: true,
+    settings: {
+      ...updated,
+      geminiApiKey: updated.geminiApiKey ? "***configured***" : "",
+      groqApiKey: updated.groqApiKey ? "***configured***" : "",
+      dashboardPassword: "***configured***"
+    }
+  });
 });
 
 app.get("/api/checkin-qr", async (req, res) => {
   const host = req.headers.host || `localhost:${PORT}`;
-  const checkinUrl = `http://${host}/checkin`;
+  const proto = String(req.headers["x-forwarded-proto"] || req.protocol || "http").split(",")[0].trim();
+  const checkinUrl = `${proto}://${host}/checkin`;
   const qrDataUrl = await QRCode.toDataURL(checkinUrl);
   res.json({ ok: true, checkinUrl, qrDataUrl });
 });
