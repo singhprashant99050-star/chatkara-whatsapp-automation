@@ -24,6 +24,7 @@ const DEFAULT_SETTINGS = {
   minSendDelayMs: Number(process.env.MIN_SEND_DELAY_MS || 7000),
   maxSendDelayMs: Number(process.env.MAX_SEND_DELAY_MS || 14000),
   autoReplyEnabled: true,
+  dashboardPassword: process.env.DASHBOARD_PASSWORD || "Prashant@123",
   welcomeOnVisit: true,
   ownerTakeoverCooldownMinutes: 30,
   monthEndReminderHour: 11,
