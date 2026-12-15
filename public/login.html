@@ -1,0 +1,170 @@
+<!DOCTYPE html>
+<html lang="hi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CHATKARA Operations — Unlock</title>
+  <style>
+    :root {
+      --bg: #060d19;
+      --surface: #0b1628;
+      --surface-2: #11223d;
+      --border: #1e3557;
+      --blue: #2563eb;
+      --blue-hover: #3b82f6;
+      --sky: #38bdf8;
+      --text: #eef4ff;
+      --muted: #8ea4c8;
+      --red: #f87171;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      display: grid;
+      place-items: center;
+      padding: 20px;
+      font-family: "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
+      background: radial-gradient(circle at top left, rgba(37, 99, 235, 0.14), transparent 48%), var(--bg);
+      color: var(--text);
+    }
+    .panel {
+      width: 100%;
+      max-width: 400px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-top: 3px solid var(--sky);
+      border-radius: 12px;
+      padding: 28px 26px;
+    }
+    .brand-tag {
+      display: inline-block;
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--sky);
+      margin-bottom: 8px;
+    }
+    h1 {
+      margin: 0 0 6px;
+      font-size: 21px;
+      font-weight: 700;
+      letter-spacing: -0.01em;
+    }
+    p {
+      margin: 0 0 20px;
+      font-size: 13px;
+      color: var(--muted);
+      line-height: 1.5;
+    }
+    label {
+      display: block;
+      font-size: 12px;
+      font-weight: 600;
+      color: #cbd5e1;
+      margin-bottom: 6px;
+    }
+    .input-wrap {
+      position: relative;
+      display: flex;
+      align-items: center;
+    }
+    input {
+      width: 100%;
+      padding: 11px 64px 11px 12px;
+      background: var(--surface-2);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      font: inherit;
+      font-size: 14px;
+      outline: none;
+    }
+    input:focus {
+      border-color: var(--sky);
+    }
+    .toggle-btn {
+      position: absolute;
+      right: 8px;
+      background: transparent;
+      border: none;
+      color: var(--muted);
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      padding: 4px 8px;
+    }
+    .toggle-btn:hover { color: var(--text); }
+    .submit-btn {
+      width: 100%;
+      margin-top: 16px;
+      padding: 11px 16px;
+      border: none;
+      border-radius: 8px;
+      background: var(--blue);
+      color: #fff;
+      font: inherit;
+      font-size: 14px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .submit-btn:hover { background: var(--blue-hover); }
+    .err {
+      margin-top: 12px;
+      min-height: 18px;
+      font-size: 13px;
+      color: var(--red);
+    }
+  </style>
+</head>
+<body>
+  <main class="panel">
+    <div class="brand-tag">Restaurant Console</div>
+    <h1>CHATKARA WhatsApp Desk</h1>
+    <p>रेस्टोरेंट डैशबोर्ड खोलने के लिए अपना पासवर्ड डालें।</p>
+    <form id="loginForm">
+      <label for="passwordInput">वेबसाइट पासवर्ड</label>
+      <div class="input-wrap">
+        <input id="passwordInput" type="password" autocomplete="current-password" placeholder="पासवर्ड दर्ज करें" required autofocus />
+        <button type="button" class="toggle-btn" id="togglePassBtn">दिखाएं</button>
+      </div>
+      <button type="submit" class="submit-btn" id="loginBtn">अनलॉक करें</button>
+      <div class="err" id="loginErr"></div>
+    </form>
+  </main>
+
+  <script>
+    const passInput = document.getElementById("passwordInput");
+    const toggleBtn = document.getElementById("togglePassBtn");
+    toggleBtn.addEventListener("click", () => {
+      const hidden = passInput.type === "password";
+      passInput.type = hidden ? "text" : "password";
+      toggleBtn.textContent = hidden ? "छुपाएं" : "दिखाएं";
+    });
+
+    document.getElementById("loginForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const errEl = document.getElementById("loginErr");
+      const btn = document.getElementById("loginBtn");
+      errEl.textContent = "";
+      btn.disabled = true;
+      btn.textContent = "जाँच हो रही है...";
+      try {
+        const res = await fetch("/api/auth/login", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ password: passInput.value })
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || "गलत पासवर्ड");
+        window.location.href = "/";
+      } catch (err) {
+        errEl.textContent = err.message;
+        btn.disabled = false;
+        btn.textContent = "अनलॉक करें";
+      }
+    });
+  </script>
+</body>
+</html>
