@@ -1,6 +1,7 @@
 const fs = require("fs");
 const path = require("path");
 const { DATA_DIR, getSettings } = require("./config");
+const cloudStore = require("./cloudStore");
 
 const CUSTOMERS_FILE = path.join(DATA_DIR, "customers.json");
 const OFFERS_FILE = path.join(DATA_DIR, "offers.json");
@@ -23,6 +24,7 @@ function writeJson(filePath, data) {
   const tmpPath = `${filePath}.tmp`;
   fs.writeFileSync(tmpPath, JSON.stringify(data, null, 2), "utf8");
   fs.renameSync(tmpPath, filePath);
+  cloudStore.saveDataJson(path.basename(filePath), data);
 }
 
 /**

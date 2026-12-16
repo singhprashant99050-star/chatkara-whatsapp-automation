@@ -1,7 +1,8 @@
 const path = require("path");
 const express = require("express");
 const QRCode = require("qrcode");
-const { PORT, getSettings, updateSettings } = require("./config");
+const { PORT, DATA_DIR, getSettings, updateSettings } = require("./config");
+const cloudStore = require("./cloudStore");
 const {
   listCustomers,
   upsertCustomer,
@@ -24,7 +25,7 @@ const {
 } = require("./scheduler");
 
 const app = express();
-app.use(express.json());
+app.use(express.json({ limit: "6mb" }));
 const publicDir = path.join(__dirname, "..", "public");
 setupAuthRoutes(app, publicDir, { allowPublicCheckin: true });
 app.use(
@@ -67,7 +68,8 @@ app.get("/api/status", (_req, res) => {
         (settings.aiProvider === "groq" && settings.groqApiKey)
     ),
     aiProvider: settings.aiProvider,
-    autoReplyEnabled: settings.autoReplyEnabled !== false
+    autoReplyEnabled: settings.autoReplyEnabled !== false,
+    cloudPersistenceEnabled: cloudStore.isCloudEnabled()
   });
 });
 
@@ -195,7 +197,7 @@ app.post("/api/chat/test", async (req, res) => {
     }
     const result = await generateHumanReply({
       phone: null,
-      customerName: name || "राहुल",
+      customerName: name || "Rahul",
       userMessage: message
     });
     res.json({ ok: true, ...result });
@@ -302,7 +304,8 @@ app.get("/api/logs", (_req, res) => {
   res.json({ logs: listLogs(40) });
 });
 
-function startServer({ skipWhatsApp = false } = {}) {
+async function startServer({ skipWhatsApp = false } = {}) {
+  await cloudStore.restoreAppData(DATA_DIR);
   startSchedulers();
   if (!skipWhatsApp) {
     whatsapp.start();

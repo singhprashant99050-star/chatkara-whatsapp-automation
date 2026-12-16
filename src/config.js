@@ -1,6 +1,7 @@
 const fs = require("fs");
 const path = require("path");
 require("dotenv").config({ path: path.join(__dirname, "..", ".env") });
+const cloudStore = require("./cloudStore");
 
 const DATA_DIR = path.join(__dirname, "..", "data");
 const SETTINGS_FILE = path.join(DATA_DIR, "settings.json");
@@ -59,6 +60,7 @@ function updateSettings(patch) {
   const next = { ...current, ...patch };
   ensureDataDir();
   fs.writeFileSync(SETTINGS_FILE, JSON.stringify(next, null, 2), "utf8");
+  cloudStore.saveDataJson("settings.json", next);
   return next;
 }
 

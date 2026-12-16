@@ -1,57 +1,100 @@
 const { getSettings } = require("./config");
 const { getActiveOffer, getConversation } = require("./store");
-const { searchMenu, getMenuSummary } = require("./menuLoader");
+const {
+  searchMenu,
+  getMenuSummary,
+  getMenuPdfPath,
+  findFilteredMenuRequest,
+  isFullMenuRequest
+} = require("./menuLoader");
+
+function cleanShortReply(raw) {
+  const text = String(raw || "").replace(/\r/g, "").trim();
+  if (!text) return "";
+
+  const parts = text
+    .split(/\n+|(?<=[.!?।])\s+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+  const unique = [];
+  const seen = new Set();
+  for (const part of parts) {
+    const norm = part.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+    if (!norm || seen.has(norm)) continue;
+    seen.add(norm);
+    unique.push(part);
+    if (unique.length >= 2) break;
+  }
+
+  let out = unique.join(" ").trim();
+  if (out.length > 260) {
+    out = `${out.slice(0, 257).trim()}...`;
+  }
+  return out || text;
+}
 
 function buildSystemPrompt(customerName, userMessage) {
   const settings = getSettings();
   const summary = getMenuSummary();
-  const matches = searchMenu(userMessage, 12);
+  const matches = searchMenu(userMessage, 8);
   const activeOffer = getActiveOffer();
 
   const matchedText =
     matches.length > 0
       ? matches
-          .map((d) => `- ${d.name} (${d.type === "veg" ? "Veg" : "Non-Veg"}) — ${d.price}: ${d.desc}`)
+          .map((d) => `- ${d.name} (${d.type === "veg" ? "Veg" : "Non-Veg"}) — ${d.price}`)
           .join("\n")
-      : "No exact dish keyword matched; share popular categories or ask what they are craving.";
+      : "No exact dish matched; highlight popular Veg/Non-Veg dishes and invite them to dine or order.";
 
   const offerText = activeOffer
-    ? `Active Offer: "${activeOffer.title}" — ${activeOffer.message}${
-        activeOffer.validUntil ? ` (Valid till ${activeOffer.validUntil})` : ""
-      }`
+    ? `Active Offer: "${activeOffer.title}" — ${activeOffer.message}`
     : "No special offer currently active.";
 
   return [
-    `You are a warm, friendly human-like hospitality host on WhatsApp for "${settings.restaurantName}" restaurant.`,
-    `Reply naturally like a real person on WhatsApp (concise 1-4 short lines, warm tone). Default to clear, friendly English for all messages. ONLY reply in Hindi if the customer specifically writes in Hindi or asks to speak in Hindi. Never say you are an AI or bot unless directly asked.`,
-    `Customer Name: ${customerName || "Guest"}`,
-    `Restaurant Hours: ${settings.restaurantHours}`,
-    `Location: ${settings.restaurantLocation}`,
-    `Contact Phone: ${settings.restaurantPhone || "+91 93087 53934"}`,
-    `Google Review Link: ${settings.googleReviewUrl}`,
-    `Total Menu Dishes: ${summary.totalDishes}. Categories: ${summary.categoryNames}`,
-    offerText,
-    `Relevant Menu Items for this message:\n${matchedText}`,
-    `Rules:`,
-    `1. Only quote dish names and prices from the menu items listed above. Never invent dishes or prices.`,
-    `2. If they ask for a dish not listed above, politely ask which category or dish name they'd like, or offer Veg/Non-Veg recommendations.`,
-    `3. If they want to book a table or place an order, collect: party size/items, time, and confirm politely.`,
-    `4. If they express satisfaction or ask to leave feedback, share the Google Review link warmly.`
+    `You are the official WhatsApp hospitality host for "${settings.restaurantName}" restaurant.`,
+    `Customer: ${customerName || "Guest"} | Hours: ${settings.restaurantHours} | Location: ${settings.restaurantLocation} | Phone: ${settings.restaurantPhone || "+91 93087 53934"} | Review: ${settings.googleReviewUrl}`,
+    `Menu (${summary.totalDishes} dishes):\n${matchedText}\n${offerText}`,
+    `Strict Rules:`,
+    `1. Talk ONLY about ${settings.restaurantName}'s food, dishes, taste, prices, offers, ordering, or table booking. If off-topic, steer politely back to ${settings.restaurantName}.`,
+    `2. Gently convince the customer to try a dish, visit today, place an order, or book a table.`,
+    `3. Keep replies VERY SHORT and direct: maximum 1-2 crisp sentences (under 35 words total). NEVER repeat the same sentence or dish twice.`,
+    `4. Quote only dishes & prices from the list above. NEVER say owner/manager will reply—handle every question directly yourself.`,
+    `5. Default to friendly English; reply in Hindi/Hinglish only if the customer writes in Hindi/Hinglish.`
   ].join("\n\n");
 }
 
-async function callGeminiFree({ apiKey, model, systemPrompt, history, userMessage }) {
+async function callGeminiModel({ apiKey, model, systemPrompt, history, userMessage }) {
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
     model
   )}:generateContent?key=${encodeURIComponent(apiKey)}`;
 
-  const contents = [
+  const rawTurns = [
     ...history.map((msg) => ({
       role: msg.role === "assistant" ? "model" : "user",
-      parts: [{ text: msg.text }]
+      text: String(msg.text || "").trim()
     })),
-    { role: "user", parts: [{ text: userMessage }] }
-  ];
+    { role: "user", text: String(userMessage || "").trim() }
+  ].filter((t) => t.text.length > 0);
+
+  const contents = [];
+  for (const turn of rawTurns) {
+    if (contents.length === 0 && turn.role !== "user") continue;
+    const prev = contents[contents.length - 1];
+    if (prev && prev.role === turn.role) {
+      prev.parts[0].text += `\n${turn.text}`;
+    } else {
+      contents.push({ role: turn.role, parts: [{ text: turn.text }] });
+    }
+  }
+
+  const generationConfig = {
+    temperature: 0.5,
+    maxOutputTokens: 140
+  };
+  if (model.includes("3.8")) {
+    generationConfig.thinkingConfig = { thinkingBudget: 0 };
+  }
 
   const res = await fetch(url, {
     method: "POST",
@@ -60,23 +103,38 @@ async function callGeminiFree({ apiKey, model, systemPrompt, history, userMessag
     body: JSON.stringify({
       systemInstruction: { parts: [{ text: systemPrompt }] },
       contents,
-      generationConfig: {
-        temperature: 0.7,
-        maxOutputTokens: 1024,
-        thinkingConfig: { thinkingBudget: 0 }
-      }
+      generationConfig
     })
   });
 
   if (!res.ok) {
     const errText = await res.text();
-    throw new Error(`Gemini API error (${res.status}): ${errText.slice(0, 200)}`);
+    const err = new Error(`Gemini API error (${res.status}): ${errText.slice(0, 200)}`);
+    err.status = res.status;
+    throw err;
   }
 
   const data = await res.json();
   const reply = data?.candidates?.[0]?.content?.parts?.[0]?.text?.trim();
   if (!reply) throw new Error("Gemini returned empty response");
-  return reply;
+  return cleanShortReply(reply);
+}
+
+async function callGeminiFree({ apiKey, model, systemPrompt, history, userMessage }) {
+  try {
+    return await callGeminiModel({ apiKey, model, systemPrompt, history, userMessage });
+  } catch (err) {
+    if ((err.status === 503 || err.status === 429 || err.status === 404) && model !== "gemini-2.5-flash-lite") {
+      return await callGeminiModel({
+        apiKey,
+        model: "gemini-2.5-flash-lite",
+        systemPrompt,
+        history,
+        userMessage
+      });
+    }
+    throw err;
+  }
 }
 
 async function callGroqFree({ apiKey, model, systemPrompt, history, userMessage }) {
@@ -100,8 +158,8 @@ async function callGroqFree({ apiKey, model, systemPrompt, history, userMessage 
     body: JSON.stringify({
       model,
       messages,
-      temperature: 0.7,
-      max_tokens: 320
+      temperature: 0.5,
+      max_tokens: 140
     })
   });
 
@@ -113,7 +171,7 @@ async function callGroqFree({ apiKey, model, systemPrompt, history, userMessage 
   const data = await res.json();
   const reply = data?.choices?.[0]?.message?.content?.trim();
   if (!reply) throw new Error("Groq returned empty response");
-  return reply;
+  return cleanShortReply(reply);
 }
 
 function isHindiMessage(userMessage) {
@@ -124,88 +182,141 @@ function isHindiMessage(userMessage) {
   );
 }
 
-/**
- * Local fallback when no free Gemini/Groq API key is configured yet.
- */
 function buildLocalMenuReply(customerName, userMessage, history = []) {
   const settings = getSettings();
   const text = String(userMessage || "").toLowerCase();
   const activeOffer = getActiveOffer();
   const useHindi = isHindiMessage(userMessage);
   const nameClean = customerName && customerName !== "Guest" ? customerName : "";
-  const greetingHi = nameClean ? `${nameClean} जी` : "जी";
   const lastAssistant = [...history].reverse().find((m) => m.role === "assistant")?.text || "";
-  const inTableBookingFlow = /book a table|टेबल बुक करने के लिए/i.test(lastAssistant);
+  const inTableBookingFlow = /book a table|टेबल बुक/i.test(lastAssistant);
 
   if (inTableBookingFlow) {
     const hasGuestCount = /\b(\d+|one|two|three|four|five|six|seven|eight|nine|ten)\s*(people|persons|guests|log|लोग|जन)/i.test(text);
     const hasTime = /\b(\d{1,2}(:\d{2})?\s*(am|pm)|baje|बजे|evening|night|lunch|dinner)\b/i.test(text);
     if (hasGuestCount && hasTime) {
       return useHindi
-        ? `बढ़िया ${greetingHi}! 😊 *${settings.restaurantName}* के लिए आपकी टेबल रिक्वेस्ट (${userMessage}) नोट कर ली गई है। जल्द ही कन्फ़र्मेशन मिल जाएगा, या आप ${settings.restaurantPhone || "+91 93087 53934"} पर कॉल कर सकते हैं।`
-        : `Got it${nameClean ? `, ${nameClean}` : ""}! 😊 Your table request at *${settings.restaurantName}* is noted (${userMessage}). Our team will confirm shortly, or feel free to call ${settings.restaurantPhone || "+91 93087 53934"}.`;
+        ? `आपकी टेबल (${userMessage}) *${settings.restaurantName}* में नोट कर ली है! कोई खास डिश पहले से तैयार रखें?`
+        : `Your table (${userMessage}) at *${settings.restaurantName}* is noted! Shall we keep any signature dish ready for you?`;
     }
     return useHindi
-      ? `धन्यवाद ${greetingHi}! यह नोट कर लिया (${userMessage}) 👍 कृपया यह भी बता दें कि ${!hasTime ? "कितने बजे" : "कितने लोगों"} के लिए टेबल चाहिए?`
-      : `Thanks! Noted (${userMessage}) 👍 Could you also share ${!hasTime ? "what time" : "how many guests"} you'd like the table for?`;
+      ? `नोट कर लिया—बस ${!hasTime ? "कितने बजे" : "कितने लोग"} आएंगे यह बता दें ताकि टेबल पक्की कर दूँ!`
+      : `Noted! Just share ${!hasTime ? "the time" : "how many guests"} so I can confirm your table.`;
   }
 
   if (/^(hi|hello|hey|namaste|नमस्ते|hlo)\b/i.test(text.trim())) {
     if (useHindi) {
-      const offerNote = activeOffer ? `\n\n🎁 आज का ऑफर: *${activeOffer.title}* — ${activeOffer.message}` : "";
-      return `नमस्ते ${greetingHi}! 😊 *${settings.restaurantName}* में आपका स्वागत है। बताइए आज आप क्या खाना पसंद करेंगे—वेज, नॉन-वेज, बिरयानी या टेबल बुकिंग?${offerNote}`;
+      return activeOffer
+        ? `*${settings.restaurantName}* में स्वागत है! आज *${activeOffer.title}* चल रहा है—क्या आज के लिए टेबल बुक करें?`
+        : `*${settings.restaurantName}* में स्वागत है! आज बिरयानी या पनीर टिक्का ट्राई करेंगे, या टेबल बुक करूँ?`;
     }
-    const offerNote = activeOffer ? `\n\n🎁 Today's Special: *${activeOffer.title}* — ${activeOffer.message}` : "";
-    return `Welcome to *${settings.restaurantName}*${nameClean ? `, ${nameClean}` : ""}! 🍽️😊 We're delighted to have you here. How can I help you today—would you like to explore our menu, check today's specials, or book a table?${offerNote}`;
+    return activeOffer
+      ? `Welcome to *${settings.restaurantName}*${nameClean ? `, ${nameClean}` : ""}! Don't miss *${activeOffer.title}*—shall I book a table or share specials?`
+      : `Welcome to *${settings.restaurantName}*${nameClean ? `, ${nameClean}` : ""}! Our biryani and tandoori starters are fresh off the grill—want to book a table?`;
   }
 
   if (/(book|table|reserv|seat|टेबल|बुक)/i.test(text)) {
     return useHindi
-      ? `बिल्कुल ${greetingHi}! 😊 *${settings.restaurantName}* में टेबल बुक करने के लिए कृपया बताएं:\n1. कितने लोग आएंगे?\n2. किस तारीख और कितने बजे आना चाहेंगे?\n\n(हम रोज़ाना ${settings.restaurantHours} खुले रहते हैं, या आप ${settings.restaurantPhone || "+91 93087 53934"} पर कॉल भी कर सकते हैं।)`
-      : `Sure${nameClean ? ` ${nameClean}` : ""}! 😊 I'd be happy to help book a table at *${settings.restaurantName}*.\nPlease share:\n1. Date & time\n2. Number of guests\n\n(We're open ${settings.restaurantHours}, or you can call us at ${settings.restaurantPhone || "+91 93087 53934"}.)`;
+      ? `जरूर! कितने लोगों के लिए और कितने बजे की टेबल बुक करूँ?`
+      : `We'd love to host you at *${settings.restaurantName}*! For how many guests and what time should I reserve?`;
   }
 
   if (/(time|timing|open|close|location|address|phone|number|call|कहाँ|समय|खुला|नंबर)/i.test(text)) {
     return useHindi
-      ? `*${settings.restaurantName}* रोज़ाना ${settings.restaurantHours} तक खुला रहता है।\n📍 पता: ${settings.restaurantLocation}\n📞 फ़ोन: ${settings.restaurantPhone || "+91 93087 53934"}\n\nबताइए क्या मैं आपके लिए टेबल या ऑर्डर नोट करूँ? 😊`
-      : `*${settings.restaurantName}* is open daily from ${settings.restaurantHours}.\n📍 Address: ${settings.restaurantLocation}\n📞 Phone: ${settings.restaurantPhone || "+91 93087 53934"}\n\nWould you like to book a table or check our menu? 😊`;
+      ? `*${settings.restaurantName}* रोज़ ${settings.restaurantHours} तक खुला है (${settings.restaurantLocation})। आज के लिए टेबल बुक करूँ?`
+      : `*${settings.restaurantName}* is open daily ${settings.restaurantHours} at ${settings.restaurantLocation}. Want me to reserve a table?`;
   }
 
   if (/(offer|discount|deal|ऑफर|छूट)/i.test(text)) {
     if (useHindi) {
       return activeOffer
-        ? `🎉 जी हाँ! अभी हमारा ऑफर चल रहा है: *${activeOffer.title}*\n${activeOffer.message}`
-        : `अभी कोई नया स्पेशल ऑफर लाइव नहीं है, लेकिन हमारी 339+ डिशें ताज़ा बनती हैं! बताइए क्या ट्राई करना चाहेंगे?`;
+        ? `अभी *${activeOffer.title}* चल रहा है—${activeOffer.message}। अभी टेबल बुक करें?`
+        : `आज हमारे शेफ़-स्पेशल प्लैटर और बिरयानी कॉम्बो बेस्ट वैल्यू में हैं—क्या ऑर्डर देखना चाहेंगे?`;
     }
     return activeOffer
-      ? `🎉 Yes! We currently have a special offer: *${activeOffer.title}*\n${activeOffer.message}`
-      : `No special promo is active right now, though all 339+ dishes on our menu are freshly prepared! What are you craving today? 😊`;
+      ? `Enjoy *${activeOffer.title}* — ${activeOffer.message}! Ready to book a table or order?`
+      : `Our freshly prepared chef specials and biryani combos are guest favorites today—want top picks or a table booking?`;
   }
 
   if (/(review|feedback|rating|रिव्यू)/i.test(text)) {
     return useHindi
-      ? `आपका फीडबैक हमारे लिए बहुत मायने रखता है! 🙏 कृपया यहाँ Google Review दे दें:\n${settings.googleReviewUrl}`
-      : `Your feedback means a lot to us! 🙏 Please share a quick Google Review here:\n${settings.googleReviewUrl}`;
+      ? `आपके प्यार के लिए धन्यवाद! कृपया यहाँ रिव्यू दें: ${settings.googleReviewUrl}`
+      : `Thank you for dining with us! Share a quick review here: ${settings.googleReviewUrl}`;
   }
 
-  const matches = searchMenu(userMessage, 5);
+  const matches = searchMenu(userMessage, 3);
   if (matches.length > 0) {
-    const lines = matches.map(
-      (d) => `• *${d.name}* (${d.type === "veg" ? "🟢 Veg" : "🔴 Non-Veg"}) — ${d.price}`
-    );
+    const lines = matches.map((d) => `*${d.name}* (${d.price})`).join(", ");
     return useHindi
-      ? `यहाँ आपके लिए कुछ बढ़िया विकल्प हैं:\n${lines.join("\n")}\n\nबताइए इनमें से कौन-सा ऑर्डर करें या कुछ और देखना चाहेंगे? 😊`
-      : `Here are some great picks from our menu:\n${lines.join("\n")}\n\nLet me know which one you'd like or if you want more options! 😊`;
+      ? `हमारे बेस्ट विकल्प: ${lines}। आज ही टेबल बुक करें या ऑर्डर बताएं!`
+      : `Must-try picks right now: ${lines}. Shall I help you order or reserve a table today?`;
   }
 
   return useHindi
-    ? `नमस्ते ${greetingHi}! 😊 बताइए आप किस डिश, कीमत, ऑफर या टेबल बुकिंग के बारे में जानना चाहते हैं? मैं अभी मदद कर देता हूँ!`
-    : `Welcome to *${settings.restaurantName}*${nameClean ? `, ${nameClean}` : ""}! 😊 Let me know which dish, price, offer, or table booking you'd like help with!`;
+    ? `*${settings.restaurantName}* में आज क्या पसंद करेंगे—बिरयानी, पनीर स्पेशल या टेबल बुकिंग?`
+    : `At *${settings.restaurantName}*, our fresh biryani and tandoori starters are a must-try! Want menu picks or a table booking?`;
+}
+
+function formatFilteredMenuReply(filtered, useHindi, restaurantName) {
+  const { title, items, categoryNameMap } = filtered;
+  const maxItems = 60;
+  const shown = items.slice(0, maxItems);
+  const grouped = new Map();
+
+  for (const item of shown) {
+    const catLabel = categoryNameMap.get(item.category) || "Specials";
+    if (!grouped.has(catLabel)) grouped.set(catLabel, []);
+    grouped.get(catLabel).push(`• ${item.name} — *${item.price}*`);
+  }
+
+  const sections = [];
+  for (const [catLabel, lines] of grouped.entries()) {
+    sections.push(`*${catLabel}*\n${lines.join("\n")}`);
+  }
+
+  const header = useHindi
+    ? `*${restaurantName} — ${title} मेन्यू* (${shown.length}${items.length > maxItems ? `+` : ""} आइटम्स):`
+    : `*${restaurantName} — ${title} Menu* (${shown.length}${items.length > maxItems ? `+` : ""} items):`;
+
+  const footer =
+    items.length > maxItems
+      ? useHindi
+        ? `\n\n_बाकी आइटम्स के लिए खास कैटेगरी लिखें (जैसे Paneer, Biryani, Starters) या पूरा PDF पाने के लिए 'Menu' लिखें।_`
+        : `\n\n_Reply with a specific category (e.g. Paneer, Biryani, Starters) or send 'Menu' for the full PDF._`
+      : useHindi
+      ? `\n\nऑर्डर करने या टेबल बुक करने के लिए डिश का नाम बताएं!`
+      : `\n\nReply with any dish name to order or book a table!`;
+
+  return `${header}\n\n${sections.join("\n\n")}${footer}`;
 }
 
 async function generateHumanReply({ phone, customerName, userMessage }) {
   const settings = getSettings();
-  const history = phone ? getConversation(phone, 10) : [];
+  const useHindi = isHindiMessage(userMessage);
+  const pdfPath = getMenuPdfPath();
+
+  if (pdfPath && isFullMenuRequest(userMessage)) {
+    const caption = useHindi
+      ? `यह रहा *${settings.restaurantName}* का पूरा मेन्यू (PDF)! किसी भी डिश को ऑर्डर करने या टेबल बुक करने के लिए बताएं। 😊`
+      : `Here is the complete *${settings.restaurantName}* menu (PDF)! Let me know what you'd like to order or if you want a table booked. 😊`;
+    return {
+      reply: caption,
+      engine: "menu-pdf",
+      sendMenuPdf: true,
+      pdfPath
+    };
+  }
+
+  const filtered = findFilteredMenuRequest(userMessage);
+  if (filtered) {
+    return {
+      reply: formatFilteredMenuReply(filtered, useHindi, settings.restaurantName),
+      engine: "menu-filter",
+      sendMenuPdf: false
+    };
+  }
+
+  const history = phone ? getConversation(phone, 6) : [];
   const systemPrompt = buildSystemPrompt(customerName, userMessage);
 
   try {
@@ -217,7 +328,7 @@ async function generateHumanReply({ phone, customerName, userMessage }) {
         history,
         userMessage
       });
-      return { reply, engine: "gemini" };
+      return { reply, engine: "gemini", sendMenuPdf: false };
     }
     if (settings.aiProvider === "groq" && settings.groqApiKey) {
       const reply = await callGroqFree({
@@ -227,7 +338,7 @@ async function generateHumanReply({ phone, customerName, userMessage }) {
         history,
         userMessage
       });
-      return { reply, engine: "groq" };
+      return { reply, engine: "groq", sendMenuPdf: false };
     }
   } catch (err) {
     console.error("[AI fallback triggered]", err.message);
@@ -235,7 +346,8 @@ async function generateHumanReply({ phone, customerName, userMessage }) {
 
   return {
     reply: buildLocalMenuReply(customerName, userMessage, history),
-    engine: "local-menu-fallback"
+    engine: "local-menu-fallback",
+    sendMenuPdf: false
   };
 }
 

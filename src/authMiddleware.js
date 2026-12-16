@@ -98,7 +98,7 @@ function setupAuthRoutes(app, publicDir, { allowPublicCheckin = false } = {}) {
   app.post("/api/auth/login", (req, res) => {
     const password = req.body?.password;
     if (!verifyPassword(password)) {
-      return res.status(401).json({ ok: false, error: "गलत पासवर्ड—कृपया सही पासवर्ड डालें।" });
+      return res.status(401).json({ ok: false, error: "Incorrect password — please try again." });
     }
     const token = createSessionToken(getExpectedPassword());
     setAuthCookie(req, res, token);
