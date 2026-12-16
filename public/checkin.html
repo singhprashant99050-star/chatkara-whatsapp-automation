@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="hi">
+<html lang="en">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -87,14 +87,14 @@
 <body>
   <main class="card">
     <div class="tag">CHATKARA Restaurant</div>
-    <h1>स्वागत है!</h1>
-    <p>ताज़ा ऑफर्स और मेनू अपडेट्स सीधे WhatsApp पर पाने के लिए चेक-इन करें।</p>
+    <h1>Welcome!</h1>
+    <p>Check in to receive special offers and menu updates directly on WhatsApp.</p>
     <form id="checkinForm">
-      <label for="custName">आपका नाम</label>
-      <input id="custName" type="text" placeholder="अपना नाम लिखें" required />
-      <label for="custPhone">WhatsApp मोबाइल नंबर</label>
-      <input id="custPhone" type="tel" placeholder="10 अंकों का नंबर" required />
-      <button type="submit">चेक-इन पूरा करें</button>
+      <label for="custName">Your Name</label>
+      <input id="custName" type="text" placeholder="Enter your name" required />
+      <label for="custPhone">WhatsApp Mobile Number</label>
+      <input id="custPhone" type="tel" placeholder="10-digit mobile number" required />
+      <button type="submit">Complete Check-In</button>
     </form>
     <div id="doneBox" class="done"></div>
   </main>
@@ -112,7 +112,7 @@
       const done = document.getElementById("doneBox");
       if (res.ok) {
         done.style.display = "block";
-        done.textContent = `धन्यवाद ${data.customer.name} जी! आपका चेक-इन हो गया है।`;
+        done.textContent = `Thank you, ${data.customer.name}! Your check-in is complete.`;
         e.target.reset();
       } else {
         alert(data.error || "Please enter a valid number");

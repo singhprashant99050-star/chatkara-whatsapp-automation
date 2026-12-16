@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="hi">
+<html lang="en">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -233,6 +233,7 @@
       <p class="brand-sub">Customer Capture • Auto Google Review • Offer Broadcast • Month-End Reminders</p>
     </div>
     <div class="header-controls">
+      <span id="cloudPill" class="status-pill">Checking storage...</span>
       <button type="button" id="headerBotToggleBtn" class="status-pill ready" style="cursor:pointer;">Chatbot: ON</button>
       <a href="/checkin" target="_blank" class="checkin-link">Table Check-In ↗</a>
       <span id="waStatusPill" class="status-pill">Connecting...</span>
@@ -242,34 +243,34 @@
 
   <main class="container">
     <section class="stats-grid" aria-label="Summary metrics">
-      <div class="stat-card"><div class="stat-val" id="statCustomers">0</div><div class="stat-label">कुल सेव्ड कस्टमर</div></div>
-      <div class="stat-card"><div class="stat-val" id="statPendingReviews">0</div><div class="stat-label">पेंडिंग Google Review</div></div>
-      <div class="stat-card"><div class="stat-val" id="statSentReviews">0</div><div class="stat-label">भेजे गए Review लिंक</div></div>
-      <div class="stat-card"><div class="stat-val" id="statDishes">0</div><div class="stat-label">मेनू डिश (रजिस्टर्ड)</div></div>
+      <div class="stat-card"><div class="stat-val" id="statCustomers">0</div><div class="stat-label">Saved Customers</div></div>
+      <div class="stat-card"><div class="stat-val" id="statPendingReviews">0</div><div class="stat-label">Pending Google Reviews</div></div>
+      <div class="stat-card"><div class="stat-val" id="statSentReviews">0</div><div class="stat-label">Review Links Sent</div></div>
+      <div class="stat-card"><div class="stat-val" id="statDishes">0</div><div class="stat-label">Menu Dishes (Loaded)</div></div>
     </section>
 
     <section class="two-col">
       <div class="card">
-        <h2>1. WhatsApp कनेक्शन &amp; टेबल QR</h2>
+        <h2>1. WhatsApp Connection &amp; Table QR</h2>
         <div class="qr-box" id="qrBox">
-          <p style="color:var(--muted); font-size:13px;">WhatsApp स्टेटस लोड हो रहा है...</p>
+          <p style="color:var(--muted); font-size:13px;">Loading WhatsApp status...</p>
         </div>
         <div id="pairingBox" class="pairing-box">
-          <strong style="font-size:12px; color:#e2e8f0;">QR स्कैन न हो तो 8-अंकों के कोड से जोड़ें:</strong>
+          <strong style="font-size:12px; color:#e2e8f0;">Can't scan QR? Link using an 8-digit pairing code:</strong>
           <div style="display:flex; gap:8px; margin-top:8px;">
-            <input id="pairingPhoneInput" type="tel" placeholder="अपना WhatsApp नंबर (जैसे 9308753934)" style="flex:1;" />
-            <button type="button" id="getPairingCodeBtn">कोड पाएं</button>
+            <input id="pairingPhoneInput" type="tel" placeholder="Your WhatsApp number (e.g. 9308753934)" style="flex:1;" />
+            <button type="button" id="getPairingCodeBtn">Get Code</button>
           </div>
           <div id="pairingCodeResult" style="margin-top:8px; font-size:13px; font-weight:700; color:var(--sky);"></div>
           <div class="row-actions" style="margin-top:10px;">
-            <button type="button" id="openVisibleChromeBtn" class="secondary">नया QR / रीकनेक्ट</button>
-            <button type="button" id="resetWaSessionBtn" class="outline" style="color:#fca5a5; border-color:rgba(220,38,38,0.45);">सेशन रीसेट करें</button>
+            <button type="button" id="openVisibleChromeBtn" class="secondary">New QR / Reconnect</button>
+            <button type="button" id="resetWaSessionBtn" class="outline" style="color:#fca5a5; border-color:rgba(220,38,38,0.45);">Reset Session</button>
           </div>
         </div>
         <div style="margin-top:14px; border-top:1px solid var(--border); padding-top:12px;">
           <div style="display:flex; justify-content:space-between; align-items:center; gap:10px;">
             <div>
-              <strong style="font-size:13px;">ग्राहक चेक-इन QR कोड</strong>
+              <strong style="font-size:13px;">Customer Check-In QR Code</strong>
               <div id="checkinUrlText" style="font-size:12px; color:var(--muted); margin-top:2px;"></div>
             </div>
             <img id="checkinQrImg" alt="Customer Check-in QR" style="width:78px; height:78px; background:#fff; padding:4px; border-radius:8px;" />
@@ -278,20 +279,20 @@
       </div>
 
       <div class="card">
-        <h2>2. नया कस्टमर विज़िट जोड़ें (Auto Review Trigger)</h2>
+        <h2>2. Log Customer Visit (Auto Review Trigger)</h2>
         <p style="font-size:12px; color:var(--muted); margin-top:0;">
-          बिलिंग/चेक-इन पर नंबर डालते ही कस्टमर सेव होगा और तय समय बाद Google Review मैसेज अपने आप जाएगा।
+          Enter the customer's number at billing/check-in to save them and automatically schedule a Google Review message.
         </p>
         <form id="visitForm">
-          <label for="visitName">कस्टमर का नाम</label>
-          <input id="visitName" type="text" placeholder="जैसे: राहुल शर्मा" required />
-          <label for="visitPhone">WhatsApp नंबर</label>
-          <input id="visitPhone" type="tel" placeholder="जैसे: 9876543210" required />
-          <label for="visitDelay">Review मैसेज कितनी देर बाद जाए? (मिनट)</label>
+          <label for="visitName">Customer Name</label>
+          <input id="visitName" type="text" placeholder="e.g. Rahul Sharma" required />
+          <label for="visitPhone">WhatsApp Number</label>
+          <input id="visitPhone" type="tel" placeholder="e.g. 9876543210" required />
+          <label for="visitDelay">Send Google Review message after (minutes)</label>
           <input id="visitDelay" type="number" min="0" value="5" />
           <div class="row-actions">
-            <button type="submit">विज़िट सेव करें</button>
-            <button type="button" class="secondary" id="sendReviewNowBtn">सेव करें &amp; अभी Review भेजें</button>
+            <button type="submit">Save Visit</button>
+            <button type="button" class="secondary" id="sendReviewNowBtn">Save &amp; Send Review Now</button>
           </div>
           <div class="msg" id="visitMsg"></div>
         </form>
@@ -300,72 +301,72 @@
 
     <section class="two-col">
       <div class="card">
-        <h2>3. नया ऑफर बनाएं और सबको भेजें</h2>
+        <h2>3. Create &amp; Broadcast Offer</h2>
         <form id="offerForm">
-          <label for="offerTitle">ऑफर टाइटल</label>
-          <input id="offerTitle" type="text" placeholder="जैसे: Weekend 20% Off on Biryani!" required />
-          <label for="offerMsg">ऑफर विवरण</label>
-          <textarea id="offerMsg" placeholder="आज और कल सभी बिरयानी और थाली ऑर्डर पर 20% छूट!" required></textarea>
-          <label for="offerValid">वैधता (वैकल्पिक)</label>
-          <input id="offerValid" type="text" placeholder="जैसे: Sunday 11 PM तक" />
+          <label for="offerTitle">Offer Title</label>
+          <input id="offerTitle" type="text" placeholder="e.g. Weekend 20% Off on Biryani!" required />
+          <label for="offerMsg">Offer Message</label>
+          <textarea id="offerMsg" placeholder="Get 20% off all Biryani & Thali orders this weekend!" required></textarea>
+          <label for="offerValid">Valid Until (Optional)</label>
+          <input id="offerValid" type="text" placeholder="e.g. Until Sunday 11 PM" />
           <div class="row-actions">
-            <button type="submit">ऑफर सेव करें &amp; सभी को भेजें</button>
-            <button type="button" class="outline" id="saveOfferOnlyBtn">सिर्फ सेव करें</button>
+            <button type="submit">Save &amp; Broadcast to All</button>
+            <button type="button" class="outline" id="saveOfferOnlyBtn">Save Only</button>
           </div>
           <div class="msg" id="offerStatusMsg"></div>
         </form>
       </div>
 
       <div class="card">
-        <h2>4. महीने के अंत का रिमाइंडर (Inactive Customers)</h2>
+        <h2>4. Month-End Reminders (Inactive Customers)</h2>
         <p style="font-size:12px; color:var(--muted); margin-top:0;">
-          हर महीने की आखिरी तारीख को सुबह 11 बजे उन कस्टमर्स को ऑटोमैटिक मैसेज जाता है जिन्होंने इस महीने विज़िट नहीं किया।
+          Automatically sends a reminder at 11:00 AM on the last day of each month to customers who haven't visited this month.
         </p>
         <div class="row-actions">
-          <button type="button" class="outline" id="previewMonthEndBtn">लिस्ट देखें (Preview)</button>
-          <button type="button" id="sendMonthEndBtn">अभी रिमाइंडर भेजें</button>
+          <button type="button" class="outline" id="previewMonthEndBtn">Preview List</button>
+          <button type="button" id="sendMonthEndBtn">Send Reminders Now</button>
         </div>
-        <div class="chat-box" id="monthEndPreviewBox">Preview देखने के लिए बटन दबाएं...</div>
+        <div class="chat-box" id="monthEndPreviewBox">Click Preview List to inspect inactive customers...</div>
       </div>
     </section>
 
     <section class="two-col">
       <div class="card">
-        <h2>5. मेनू और बुकिंग रिप्लाई टेस्ट करें</h2>
+        <h2>5. Test Menu &amp; Booking Reply</h2>
         <p style="font-size:12px; color:var(--muted); margin-top:0;">
-          आपके मेनू की सभी डिश और कीमतों के साथ रिप्लाई तुरंत चेक करें।
+          Test instant AI replies using your loaded restaurant menu items and prices.
         </p>
-        <label for="chatTestInput">ग्राहक का सैंपल मैसेज</label>
-        <input id="chatTestInput" type="text" placeholder="जैसे: Paneer Butter Masala कितने का है? या कोई ऑफर चल रहा है?" />
+        <label for="chatTestInput">Sample Customer Message</label>
+        <input id="chatTestInput" type="text" placeholder="e.g. How much is Paneer Butter Masala? Any offers today?" />
         <div class="row-actions">
-          <button type="button" id="chatTestBtn">जवाब देखें</button>
+          <button type="button" id="chatTestBtn">Test Reply</button>
         </div>
-        <div class="chat-box" id="chatTestOutput">जवाब यहाँ दिखेगा...</div>
+        <div class="chat-box" id="chatTestOutput">Reply will appear here...</div>
       </div>
 
       <div class="card">
-        <h2>6. सेटिंग्स और वेबसाइट पासवर्ड</h2>
+        <h2>6. Settings &amp; Dashboard Password</h2>
         <form id="settingsForm">
-          <label for="setAutoReply">चैटबॉट ऑटो-रिप्लाई (ON / OFF)</label>
+          <label for="setAutoReply">Chatbot Auto-Reply (ON / OFF)</label>
           <select id="setAutoReply">
-            <option value="true">ON — ग्राहकों को अपने आप रिप्लाई जाएगा</option>
-            <option value="false">OFF — ऑटो-रिप्लाई बंद रहेगा</option>
+            <option value="true">ON — Reply automatically to customers</option>
+            <option value="false">OFF — Auto-reply disabled</option>
           </select>
-          <label for="setReviewUrl">Google Review लिंक</label>
+          <label for="setReviewUrl">Google Review Link</label>
           <input id="setReviewUrl" type="url" placeholder="https://g.page/r/.../review" />
-          <label for="setDashboardPassword">वेबसाइट लॉक पासवर्ड बदलें (वैकल्पिक)</label>
-          <input id="setDashboardPassword" type="password" placeholder="बदलने के लिए नया पासवर्ड लिखें" />
-          <label for="setAiProvider">मॉडल प्रोवाइडर</label>
+          <label for="setDashboardPassword">Change Website Lock Password (Optional)</label>
+          <input id="setDashboardPassword" type="password" placeholder="Enter new password to change" />
+          <label for="setAiProvider">AI Model Provider</label>
           <select id="setAiProvider">
             <option value="gemini">Google Gemini (Free Tier)</option>
             <option value="groq">Groq Llama 3 (Free Tier)</option>
           </select>
-          <label for="setGeminiKey">Gemini API Key (वैकल्पिक)</label>
-          <input id="setGeminiKey" type="password" placeholder="AQ... या AIza..." />
-          <label for="setGroqKey">Groq API Key (वैकल्पिक)</label>
+          <label for="setGeminiKey">Gemini API Key (Optional)</label>
+          <input id="setGeminiKey" type="password" placeholder="AQ... or AIza..." />
+          <label for="setGroqKey">Groq API Key (Optional)</label>
           <input id="setGroqKey" type="password" placeholder="gsk_..." />
           <div class="row-actions">
-            <button type="submit">सेटिंग्स सेव करें</button>
+            <button type="submit">Save Settings</button>
           </div>
           <div class="msg" id="settingsMsg"></div>
         </form>
@@ -374,19 +375,19 @@
 
     <section class="card">
       <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; border-bottom:1px solid var(--border); padding-bottom:10px; margin-bottom:12px;">
-        <h2 style="margin:0; border:none; padding:0;">सेव्ड कस्टमर्स</h2>
-        <button type="button" class="outline" id="refreshBtn" style="padding:6px 12px; font-size:12px;">रिफ्रेश</button>
+        <h2 style="margin:0; border:none; padding:0;">Saved Customers</h2>
+        <button type="button" class="outline" id="refreshBtn" style="padding:6px 12px; font-size:12px;">Refresh</button>
       </div>
       <div class="table-wrap">
         <table>
           <thead>
             <tr>
-              <th>नाम</th>
-              <th>WhatsApp नंबर</th>
-              <th>विज़िट</th>
-              <th>आख़िरी विज़िट</th>
+              <th>Name</th>
+              <th>WhatsApp Number</th>
+              <th>Visits</th>
+              <th>Last Visit</th>
               <th>Google Review</th>
-              <th>महीने का रिमाइंडर</th>
+              <th>Month Reminder</th>
             </tr>
           </thead>
           <tbody id="customersTableBody"></tbody>
@@ -395,11 +396,11 @@
     </section>
 
     <section class="card">
-      <h2>रीसेंट ऑटोमेशन लॉग्स</h2>
+      <h2>Recent Automation Logs</h2>
       <div class="table-wrap">
         <table>
           <thead>
-            <tr><th>समय</th><th>प्रकार</th><th>विवरण</th></tr>
+            <tr><th>Time</th><th>Type</th><th>Details</th></tr>
           </thead>
           <tbody id="logsTableBody"></tbody>
         </table>
@@ -468,6 +469,14 @@
             ? "Scan QR Code"
             : wa.status;
 
+        const cloudPill = document.getElementById("cloudPill");
+        if (cloudPill) {
+          cloudPill.className = `status-pill ${statusRes.cloudPersistenceEnabled ? "ready" : "qr"}`;
+          cloudPill.textContent = statusRes.cloudPersistenceEnabled
+            ? "☁️ Permanent Login"
+            : "⚠️ Temp Storage";
+        }
+
         document.getElementById("statCustomers").textContent = statusRes.stats.totalCustomers;
         document.getElementById("statPendingReviews").textContent = statusRes.stats.pendingReviews;
         document.getElementById("statSentReviews").textContent = statusRes.stats.reviewsSent;
@@ -482,7 +491,7 @@
         const qrBox = document.getElementById("qrBox");
         if (wa.status === "ready") {
           if (lastRenderedStatus !== "ready") {
-            qrBox.innerHTML = `<div style="color:#4ade80; font-weight:700;">WhatsApp कनेक्ट हो चुका है (${esc(wa.connectedPhone)})</div><p style="font-size:12px; color:var(--muted); margin:6px 0 0;">Queue में मैसेज: ${wa.queueLength}</p>`;
+            qrBox.innerHTML = `<div style="color:#4ade80; font-weight:700;">WhatsApp Connected (${esc(wa.connectedPhone)})</div><p style="font-size:12px; color:var(--muted); margin:6px 0 0;">Messages in queue: ${wa.queueLength}</p>`;
           }
           document.getElementById("pairingBox").style.display = "none";
           lastRenderedQr = null;
@@ -490,15 +499,15 @@
           document.getElementById("pairingBox").style.display = "block";
           if (wa.status === "authenticated") {
             if (lastRenderedStatus !== "authenticated") {
-              qrBox.innerHTML = `<div style="color:var(--sky); font-weight:700;">QR स्कैन हो गया—कनेक्ट हो रहा है...</div>`;
+              qrBox.innerHTML = `<div style="color:var(--sky); font-weight:700;">QR scanned — connecting...</div>`;
             }
           } else if (wa.qrDataUrl) {
             if (lastRenderedQr !== wa.qrDataUrl) {
-              qrBox.innerHTML = `<img src="${wa.qrDataUrl}" alt="WhatsApp Login QR" /><p style="font-size:12px; color:var(--muted); margin:10px 0 0;">WhatsApp → Linked Devices → Link a Device से स्कैन करें</p>`;
+              qrBox.innerHTML = `<img src="${wa.qrDataUrl}" alt="WhatsApp Login QR" /><p style="font-size:12px; color:var(--muted); margin:10px 0 0;">Scan with WhatsApp → Linked Devices → Link a Device</p>`;
               lastRenderedQr = wa.qrDataUrl;
             }
           } else if (lastRenderedStatus !== wa.status) {
-            qrBox.innerHTML = `<p style="font-size:13px; color:var(--muted);">स्टेटस: ${esc(wa.status)}${wa.lastError ? " — " + esc(wa.lastError) : ""}</p>`;
+            qrBox.innerHTML = `<p style="font-size:13px; color:var(--muted);">Status: ${esc(wa.status)}${wa.lastError ? " — " + esc(wa.lastError) : ""}</p>`;
             lastRenderedQr = null;
           }
         }
@@ -506,7 +515,7 @@
 
         if (wa.pairingCode) {
           document.getElementById("pairingCodeResult").textContent =
-            `कोड: ${wa.pairingCode} (Linked Devices → Link with phone number instead)`;
+            `Code: ${wa.pairingCode} (Linked Devices → Link with phone number instead)`;
         }
 
         document.getElementById("checkinQrImg").src = qrRes.qrDataUrl;
@@ -533,7 +542,7 @@
               </tr>`
               )
               .join("")
-          : '<tr><td colspan="6" style="color:var(--muted);">अभी कोई कस्टमर सेव नहीं है।</td></tr>';
+          : '<tr><td colspan="6" style="color:var(--muted);">No customers saved yet.</td></tr>';
 
         const logsBody = document.getElementById("logsTableBody");
         logsBody.innerHTML = logsRes.logs
@@ -556,13 +565,13 @@
     document.getElementById("getPairingCodeBtn").addEventListener("click", async () => {
       const out = document.getElementById("pairingCodeResult");
       const phone = document.getElementById("pairingPhoneInput").value;
-      out.textContent = "कोड बन रहा है...";
+      out.textContent = "Generating code...";
       try {
         const res = await api("/api/whatsapp/pairing-code", {
           method: "POST",
           body: JSON.stringify({ phone })
         });
-        out.textContent = `कोड: ${res.code} (Linked Devices → Link with phone number instead)`;
+        out.textContent = `Code: ${res.code} (Linked Devices → Link with phone number instead)`;
       } catch (err) {
         out.textContent = err.message;
       }
@@ -623,7 +632,7 @@
           })
         });
         msg.className = "msg ok";
-        msg.textContent = `सेव हो गया: ${res.customer.name} (+${res.customer.phone})`;
+        msg.textContent = `Saved: ${res.customer.name} (+${res.customer.phone})`;
         document.getElementById("visitForm").reset();
         document.getElementById("visitDelay").value = 5;
         loadDashboard();
@@ -654,8 +663,8 @@
         });
         msg.className = "msg ok";
         msg.textContent = sendNow
-          ? `ऑफर सेव हुआ और ${res.broadcast?.queued || 0} कस्टमर को क्यू में भेजा गया!`
-          : "ऑफर सेव हो गया।";
+          ? `Offer saved & queued for ${res.broadcast?.queued || 0} customer(s)!`
+          : "Offer saved.";
         document.getElementById("offerForm").reset();
         loadDashboard();
       } catch (err) {
@@ -674,16 +683,16 @@
       const box = document.getElementById("monthEndPreviewBox");
       const res = await api("/api/reminders/month-end/preview");
       box.textContent = res.count
-        ? `महीना ${res.monthKey}: ${res.count} कस्टमर्स ने इस महीने विज़िट नहीं किया:\n` +
+        ? `Month ${res.monthKey}: ${res.count} customer(s) have not visited this month:\n` +
           res.customers.map((c) => `• ${c.name} (+${c.phone})`).join("\n")
-        : `महीना ${res.monthKey}: अभी कोई inactive कस्टमर बाकी नहीं है।`;
+        : `Month ${res.monthKey}: No inactive customers remaining.`;
     });
 
     document.getElementById("sendMonthEndBtn").addEventListener("click", async () => {
       const box = document.getElementById("monthEndPreviewBox");
       try {
         const res = await api("/api/reminders/month-end/send", { method: "POST" });
-        box.textContent = `${res.queued} कस्टमर्स के लिए महीने के अंत का रिमाइंडर क्यू में जोड़ दिया गया!`;
+        box.textContent = `Queued month-end reminder for ${res.queued} customer(s)!`;
         loadDashboard();
       } catch (err) {
         box.textContent = err.message;
@@ -694,7 +703,7 @@
       const out = document.getElementById("chatTestOutput");
       const text = document.getElementById("chatTestInput").value.trim();
       if (!text) return;
-      out.textContent = "प्रोसेस हो रहा है...";
+      out.textContent = "Processing...";
       try {
         const res = await api("/api/chat/test", {
           method: "POST",
@@ -727,8 +736,8 @@
         document.getElementById("setDashboardPassword").value = "";
         msg.className = "msg ok";
         msg.textContent = newPass
-          ? "सेटिंग्स और नया वेबसाइट पासवर्ड सेव हो गया!"
-          : "सेटिंग्स सेव हो गईं!";
+          ? "Settings and new dashboard password saved!"
+          : "Settings saved!";
         loadDashboard();
       } catch (err) {
         msg.className = "msg err";

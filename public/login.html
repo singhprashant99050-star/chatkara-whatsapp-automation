@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="hi">
+<html lang="en">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -122,14 +122,14 @@
   <main class="panel">
     <div class="brand-tag">Restaurant Console</div>
     <h1>CHATKARA WhatsApp Desk</h1>
-    <p>रेस्टोरेंट डैशबोर्ड खोलने के लिए अपना पासवर्ड डालें।</p>
+    <p>Enter your password to unlock the restaurant dashboard.</p>
     <form id="loginForm">
-      <label for="passwordInput">वेबसाइट पासवर्ड</label>
+      <label for="passwordInput">Dashboard Password</label>
       <div class="input-wrap">
-        <input id="passwordInput" type="password" autocomplete="current-password" placeholder="पासवर्ड दर्ज करें" required autofocus />
-        <button type="button" class="toggle-btn" id="togglePassBtn">दिखाएं</button>
+        <input id="passwordInput" type="password" autocomplete="current-password" placeholder="Enter password" required autofocus />
+        <button type="button" class="toggle-btn" id="togglePassBtn">Show</button>
       </div>
-      <button type="submit" class="submit-btn" id="loginBtn">अनलॉक करें</button>
+      <button type="submit" class="submit-btn" id="loginBtn">Unlock</button>
       <div class="err" id="loginErr"></div>
     </form>
   </main>
@@ -140,7 +140,7 @@
     toggleBtn.addEventListener("click", () => {
       const hidden = passInput.type === "password";
       passInput.type = hidden ? "text" : "password";
-      toggleBtn.textContent = hidden ? "छुपाएं" : "दिखाएं";
+      toggleBtn.textContent = hidden ? "Hide" : "Show";
     });
 
     document.getElementById("loginForm").addEventListener("submit", async (e) => {
@@ -149,7 +149,7 @@
       const btn = document.getElementById("loginBtn");
       errEl.textContent = "";
       btn.disabled = true;
-      btn.textContent = "जाँच हो रही है...";
+      btn.textContent = "Verifying...";
       try {
         const res = await fetch("/api/auth/login", {
           method: "POST",
@@ -157,12 +157,12 @@
           body: JSON.stringify({ password: passInput.value })
         });
         const data = await res.json();
-        if (!res.ok) throw new Error(data.error || "गलत पासवर्ड");
+        if (!res.ok) throw new Error(data.error || "Incorrect password");
         window.location.href = "/";
       } catch (err) {
         errEl.textContent = err.message;
         btn.disabled = false;
-        btn.textContent = "अनलॉक करें";
+        btn.textContent = "Unlock";
       }
     });
   </script>
