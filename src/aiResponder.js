@@ -351,6 +351,35 @@ async function generateHumanReply({ phone, customerName, userMessage }) {
   };
 }
 
+function isGreetingOnly(userMessage) {
+  return /^(hi|hello|hey|namaste|namaskar|hlo|hola|good\s*(morning|afternoon|evening)|नमस्ते|नमस्कार|हाय|हेलो)[\s!.,🙏😊]*$/i.test(
+    String(userMessage || "").trim()
+  );
+}
+
+function buildIncomingWelcomeMessage(customerName, userMessage) {
+  const settings = getSettings();
+  const useHindi = isHindiMessage(userMessage);
+  const nameClean = customerName && customerName !== "Guest" ? customerName : "";
+  const guestEn = nameClean ? `, ${nameClean}` : "";
+  const guestHi = nameClean ? ` ${nameClean} जी` : "";
+  const activeOffer = getActiveOffer();
+
+  if (useHindi) {
+    const offerNote = activeOffer
+      ? `\n🎁 आज का स्पेशल ऑफर: *${activeOffer.title}* — ${activeOffer.message}`
+      : "";
+    return `*${settings.restaurantName}* में आपका हार्दिक स्वागत है${guestHi}! 🍽️✨\nरातु रोड, राँची से जुड़ने के लिए धन्यवाद! पूरा PDF मेन्यू पाने के लिए *"Menu"* लिखें या किसी भी डिश व टेबल बुकिंग के बारे में पूछें। 😊${offerNote}`;
+  }
+
+  const offerNote = activeOffer
+    ? `\n🎁 Today's Special: *${activeOffer.title}* — ${activeOffer.message}`
+    : "";
+  return `Warm welcome to *${settings.restaurantName}*${guestEn}! 🍽️✨\nThank you for messaging us at Ratu Road, Ranchi! Reply *"Menu"* anytime for our full menu PDF, or ask about dishes, offers, or table booking. 😊${offerNote}`;
+}
+
 module.exports = {
-  generateHumanReply
+  generateHumanReply,
+  buildIncomingWelcomeMessage,
+  isGreetingOnly
 };

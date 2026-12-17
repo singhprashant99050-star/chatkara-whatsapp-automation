@@ -12,7 +12,11 @@ const {
   appendConversation,
   addLog
 } = require("./store");
-const { generateHumanReply } = require("./aiResponder");
+const {
+  generateHumanReply,
+  buildIncomingWelcomeMessage,
+  isGreetingOnly
+} = require("./aiResponder");
 const cloudStore = require("./cloudStore");
 
 const AUTH_DATA_PATH = path.join(__dirname, "..", ".wwebjs_auth");
@@ -487,21 +491,12 @@ class WhatsAppService {
       await this.client.sendPresenceUpdate("composing", remoteJid).catch(() => {});
     }
 
-    const { reply, engine, sendMenuPdf, pdfPath } = await generateHumanReply({
+    const { reply, engine } = await this.deliverAutoReply({
+      chatId: remoteJid,
+      customer,
       phone,
-      customerName: customer.name,
       userMessage: body
     });
-
-    await wait(600 + Math.floor(Math.random() * 700));
-    if (sendMenuPdf && pdfPath) {
-      await this.sendDocument(remoteJid, pdfPath, {
-        caption: reply,
-        fileName: "Chatkara_Menu.pdf"
-      });
-    } else {
-      await this.sendDirect(remoteJid, reply);
-    }
     if (this.client) {
       await this.client.sendPresenceUpdate("paused", remoteJid).catch(() => {});
     }
@@ -514,8 +509,43 @@ class WhatsAppService {
       }
     }
     this.recentUnreplied.delete(phone);
-    appendConversation(phone, "assistant", reply);
     addLog("chat", `Auto-replied to ${customer.name} (${phone}) via ${engine}`);
+  }
+
+  async deliverAutoReply({ chatId, customer, phone, userMessage }) {
+    const needsWelcome = !customer?.welcomeSentAt;
+    if (needsWelcome) {
+      const welcomeText = buildIncomingWelcomeMessage(customer?.name, userMessage);
+      await wait(500 + Math.floor(Math.random() * 500));
+      await this.sendDirect(chatId, welcomeText);
+      const sentAt = new Date().toISOString();
+      updateCustomerFields(phone, { welcomeSentAt: sentAt });
+      if (customer) customer.welcomeSentAt = sentAt;
+      appendConversation(phone, "assistant", welcomeText);
+
+      if (isGreetingOnly(userMessage)) {
+        return { reply: welcomeText, engine: "welcome-greeting" };
+      }
+      await wait(500);
+    }
+
+    const { reply, engine, sendMenuPdf, pdfPath } = await generateHumanReply({
+      phone,
+      customerName: customer?.name,
+      userMessage
+    });
+
+    await wait(500 + Math.floor(Math.random() * 500));
+    if (sendMenuPdf && pdfPath) {
+      await this.sendDocument(chatId, pdfPath, {
+        caption: reply,
+        fileName: "Chatkara_Menu.pdf"
+      });
+    } else {
+      await this.sendDirect(chatId, reply);
+    }
+    appendConversation(phone, "assistant", reply);
+    return { reply, engine: needsWelcome ? `welcome+${engine}` : engine };
   }
 
   async getRecentUnreadChats(maxAgeMinutes = 120) {
@@ -539,22 +569,14 @@ class WhatsAppService {
       const customer = findCustomer(item.phone);
       if (customer?.optedOut) continue;
 
-      const { reply, engine, sendMenuPdf, pdfPath } = await generateHumanReply({
+      const { reply, engine } = await this.deliverAutoReply({
+        chatId: item.chatId,
+        customer,
         phone: item.phone,
-        customerName: item.name,
         userMessage: item.lastMessage
       });
-      if (sendMenuPdf && pdfPath) {
-        await this.sendDocument(item.chatId, pdfPath, {
-          caption: reply,
-          fileName: "Chatkara_Menu.pdf"
-        });
-      } else {
-        await this.sendDirect(item.chatId, reply);
-      }
       if (item.msgId) this.repliedMessageIds.add(item.msgId);
       this.recentUnreplied.delete(item.phone);
-      appendConversation(item.phone, "assistant", reply);
       addLog("chat", `Auto-replied (catchup) to ${item.name} (${item.phone}) via ${engine}`);
       replied.push({ phone: item.phone, chatId: item.chatId, userMessage: item.lastMessage, reply });
     }
