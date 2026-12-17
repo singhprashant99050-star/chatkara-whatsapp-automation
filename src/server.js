@@ -19,6 +19,7 @@ const whatsapp = require("./whatsappClient");
 const { setupAuthRoutes, refreshAuthCookie } = require("./authMiddleware");
 const {
   processDueReviews,
+  scheduleExactReviewCheck,
   broadcastOfferToAll,
   runMonthEndReminders,
   startSchedulers
@@ -84,27 +85,27 @@ app.get("/api/customers", (_req, res) => {
 app.post("/api/visits", (req, res) => {
   try {
     const { phone, name, source, delayMinutes, sendReviewNow } = req.body || {};
-    const waitMins = sendReviewNow ? 0 : typeof delayMinutes === "number" ? delayMinutes : undefined;
+    const settings = getSettings();
+    const waitMins = sendReviewNow
+      ? 0
+      : typeof delayMinutes === "number"
+      ? delayMinutes
+      : Number(settings.reviewDelayMinutes || 5);
     const customer = recordVisit({
       phone,
       name,
       source: source || "checkin",
       delayMinutes: waitMins
     });
-    addLog("visit", `Visit logged for ${customer.name} (${customer.phone}) via ${customer.source}`);
-
-    const settings = getSettings();
-    if (!sendReviewNow && settings.welcomeOnVisit !== false && whatsapp.getStatus().status === "ready") {
-      const guest = customer.name && customer.name !== "Guest" ? `, ${customer.name}` : "";
-      whatsapp.enqueueMessage({
-        phone: customer.phone,
-        text: `Welcome to *${settings.restaurantName}*${guest}! 🍽️😊 We're delighted to have you with us today. Feel free to reply here anytime for our menu, specials, or table bookings!`,
-        reason: "Welcome Message"
-      });
-    }
+    addLog(
+      "visit",
+      `Visit logged for ${customer.name} (${customer.phone}) via ${customer.source} — welcome & review scheduled in ${waitMins} min(s)`
+    );
 
     if (sendReviewNow) {
       processDueReviews();
+    } else {
+      scheduleExactReviewCheck(waitMins);
     }
 
     res.json({ ok: true, customer });

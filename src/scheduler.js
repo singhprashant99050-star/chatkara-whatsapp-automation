@@ -15,10 +15,13 @@ const whatsapp = require("./whatsappClient");
 
 function renderReviewMessage(customer) {
   const settings = getSettings();
+  const displayName =
+    customer.name && customer.name !== "Guest" ? customer.name : "Friend";
+  const reviewUrl = String(settings.googleReviewUrl || "").trim();
   return settings.reviewMessageTemplate
-    .replaceAll("{name}", customer.name || "दोस्त")
+    .replaceAll("{name}", displayName)
     .replaceAll("{restaurant}", settings.restaurantName)
-    .replaceAll("{reviewUrl}", settings.googleReviewUrl);
+    .replaceAll("{reviewUrl}", reviewUrl);
 }
 
 function renderOfferMessage(customer, offer) {
@@ -214,11 +217,25 @@ function stopSchedulers() {
   }
 }
 
+function scheduleExactReviewCheck(delayMinutes) {
+  const mins = Number.isFinite(Number(delayMinutes)) ? Math.max(0, Number(delayMinutes)) : 5;
+  const delayMs = mins * 60 * 1000 + 300;
+  const timer = setTimeout(() => {
+    try {
+      processDueReviews();
+    } catch (err) {
+      console.error("[Exact review check error]", err.message);
+    }
+  }, delayMs);
+  if (typeof timer.unref === "function") timer.unref();
+}
+
 module.exports = {
   renderReviewMessage,
   renderOfferMessage,
   renderMonthEndMessage,
   processDueReviews,
+  scheduleExactReviewCheck,
   broadcastOfferToAll,
   runMonthEndReminders,
   startSchedulers,

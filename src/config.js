@@ -30,10 +30,14 @@ const DEFAULT_SETTINGS = {
   ownerTakeoverCooldownMinutes: 30,
   monthEndReminderHour: 11,
   reviewMessageTemplate:
-    "Hi {name}! 🙏 Thank you for dining with *{restaurant}*! We hope you loved the food. 😊\n\nIf you have 30 seconds, we'd really appreciate a quick Google Review:\n{reviewUrl}\n\nHope to see you again soon! 🍽️",
+    "Warm welcome to *{restaurant}*, {name}! 🍽️✨\n\nThank you for checking in with us at Ratu Road, Ranchi — we're thrilled to serve you today! 😊\nReply *\"Menu\"* anytime right here to get our full menu PDF, or ask for chef specials & offers.\n\n⭐ If you enjoyed your experience, please spare 20 seconds to share your Google Review:\n{reviewUrl}\n\nWarm regards,\nTeam *{restaurant}*",
   monthEndMessageTemplate:
     "Hi {name}! 😊 We missed you at *{restaurant}* this month!\n\n{offerLine}Drop by soon or reply right here to book a table or order your favorites! 🍛✨"
 };
+
+const LEGACY_REVIEW_TEMPLATES = [
+  "Hi {name}! 🙏 Thank you for dining with *{restaurant}*! We hope you loved the food. 😊\n\nIf you have 30 seconds, we'd really appreciate a quick Google Review:\n{reviewUrl}\n\nHope to see you again soon! 🍽️"
+];
 
 function ensureDataDir() {
   if (!fs.existsSync(DATA_DIR)) {
@@ -49,7 +53,11 @@ function getSettings() {
   }
   try {
     const saved = JSON.parse(fs.readFileSync(SETTINGS_FILE, "utf8"));
-    return { ...DEFAULT_SETTINGS, ...saved };
+    const merged = { ...DEFAULT_SETTINGS, ...saved };
+    if (LEGACY_REVIEW_TEMPLATES.includes(saved.reviewMessageTemplate)) {
+      merged.reviewMessageTemplate = DEFAULT_SETTINGS.reviewMessageTemplate;
+    }
+    return merged;
   } catch {
     return { ...DEFAULT_SETTINGS };
   }
