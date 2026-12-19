@@ -122,7 +122,7 @@ async function callGeminiModel({ apiKey, model, systemPrompt, history, userMessa
     temperature: 0.45,
     maxOutputTokens: 110
   };
-  if (activeModel.includes("2.5") || activeModel.includes("3.")) {
+  if (activeModel === "gemini-2.5-flash") {
     generationConfig.thinkingConfig = { thinkingBudget: 0 };
   }
 
@@ -154,7 +154,7 @@ async function callGeminiFree({ apiKey, model, systemPrompt, history, userMessag
   try {
     return await callGeminiModel({ apiKey, model, systemPrompt, history, userMessage });
   } catch (err) {
-    if ((err.status === 503 || err.status === 429 || err.status === 404) && model !== "gemini-2.5-flash-lite") {
+    if (err.status === 400 || err.status === 503 || err.status === 429 || err.status === 404) {
       return await callGeminiModel({
         apiKey,
         model: "gemini-2.5-flash-lite",
