@@ -10,6 +10,7 @@ const {
   upsertCustomer,
   updateCustomerFields,
   appendConversation,
+  getActiveOffer,
   addLog
 } = require("./store");
 const {
@@ -557,19 +558,35 @@ class WhatsAppService {
   }
 
   async deliverAutoReply({ chatId, customer, phone, userMessage }) {
-    const needsWelcome = !customer?.welcomeSentAt;
+    const needsWelcome = !customer?.welcomeSentAt || Number(customer?.welcomeVersion || 0) < 4;
     if (needsWelcome) {
       const welcomeText = buildIncomingWelcomeMessage(customer?.name, userMessage);
       await this.sendDirect(chatId, welcomeText);
       const sentAt = new Date().toISOString();
-      updateCustomerFields(phone, { welcomeSentAt: sentAt });
-      if (customer) customer.welcomeSentAt = sentAt;
+      updateCustomerFields(phone, { welcomeSentAt: sentAt, welcomeVersion: 4, offerVersionSent: null });
+      if (customer) {
+        customer.welcomeSentAt = sentAt;
+        customer.welcomeVersion = 4;
+        customer.offerVersionSent = null;
+      }
       appendConversation(phone, "assistant", welcomeText);
 
       if (isGreetingOnly(userMessage)) {
         return { reply: welcomeText, engine: "welcome-greeting" };
       }
-      await wait(300);
+      await wait(350);
+    }
+
+    const activeOffer = getActiveOffer();
+    const isDirectOfferAsk = /\b(offer|offers|discount|deal|deals|specials?)\b|ऑफर|छूट/i.test(userMessage);
+    if (activeOffer && !isDirectOfferAsk && customer?.offerVersionSent !== activeOffer.id) {
+      const validLine = activeOffer.validUntil ? `\n⏳ *Valid:* ${activeOffer.validUntil}` : "";
+      const offerMsg = `🎁 *${activeOffer.title}*\n\n${activeOffer.message}${validLine}`;
+      await this.sendDirect(chatId, offerMsg);
+      updateCustomerFields(phone, { offerVersionSent: activeOffer.id });
+      if (customer) customer.offerVersionSent = activeOffer.id;
+      appendConversation(phone, "assistant", offerMsg);
+      await wait(350);
     }
 
     const { reply, engine, sendMenuPdf, pdfPath } = await generateHumanReply({
