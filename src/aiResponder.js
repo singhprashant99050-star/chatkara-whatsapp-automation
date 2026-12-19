@@ -34,11 +34,36 @@ function cleanShortReply(raw) {
   return out || text;
 }
 
-function buildSystemPrompt(customerName, userMessage) {
+function wasNameUsedRecently(customerName, history = []) {
+  const clean = String(customerName || "")
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, " ")
+    .trim();
+  if (!clean || clean === "guest" || clean === "friend") return true;
+  const recentAssistant = history.filter((m) => m.role === "assistant").slice(-10);
+  const firstWord = clean.split(" ")[0];
+  return recentAssistant.some((m) => {
+    const norm = String(m.text || "")
+      .toLowerCase()
+      .replace(/[^\p{L}\p{N}]+/gu, " ")
+      .trim();
+    return norm.includes(clean) || (firstWord.length >= 3 && norm.includes(firstWord));
+  });
+}
+
+function buildSystemPrompt(customerName, userMessage, history = []) {
   const settings = getSettings();
   const summary = getMenuSummary();
   const matches = searchMenu(userMessage, 8);
   const activeOffer = getActiveOffer();
+  const isRealName = Boolean(
+    customerName && !/^(guest|friend)$/i.test(String(customerName).trim())
+  );
+  const nameUsed = wasNameUsedRecently(customerName, history);
+  const nameLine =
+    !isRealName || nameUsed
+      ? `6. Do NOT mention the customer's name again in this reply.`
+      : `6. Address the customer naturally as "${customerName}" once if helpful, and avoid repeating their name.`;
 
   const matchedText =
     matches.length > 0
@@ -60,13 +85,18 @@ function buildSystemPrompt(customerName, userMessage) {
     `2. Gently convince the customer to try a dish, visit today, place an order, or book a table.`,
     `3. Keep replies VERY SHORT and direct: maximum 1-2 crisp sentences (under 35 words total). NEVER repeat the same sentence or dish twice.`,
     `4. Quote only dishes & prices from the list above. NEVER say owner/manager will reply—handle every question directly yourself.`,
-    `5. Default to friendly English; reply in Hindi/Hinglish only if the customer writes in Hindi/Hinglish.`
+    `5. Default to friendly English; reply in Hindi/Hinglish only if the customer writes in Hindi/Hinglish.`,
+    nameLine
   ].join("\n\n");
 }
 
 async function callGeminiModel({ apiKey, model, systemPrompt, history, userMessage }) {
+  const activeModel =
+    !model || model === "gemini-3.8-flash" || model === "gemini-3.5-flash-lite"
+      ? "gemini-2.5-flash-lite"
+      : model;
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
-    model
+    activeModel
   )}:generateContent?key=${encodeURIComponent(apiKey)}`;
 
   const rawTurns = [
@@ -89,17 +119,17 @@ async function callGeminiModel({ apiKey, model, systemPrompt, history, userMessa
   }
 
   const generationConfig = {
-    temperature: 0.5,
-    maxOutputTokens: 140
+    temperature: 0.45,
+    maxOutputTokens: 110
   };
-  if (model.includes("3.8")) {
+  if (activeModel.includes("2.5") || activeModel.includes("3.")) {
     generationConfig.thinkingConfig = { thinkingBudget: 0 };
   }
 
   const res = await fetch(url, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    signal: AbortSignal.timeout(12000),
+    signal: AbortSignal.timeout(7000),
     body: JSON.stringify({
       systemInstruction: { parts: [{ text: systemPrompt }] },
       contents,
@@ -317,7 +347,7 @@ async function generateHumanReply({ phone, customerName, userMessage }) {
   }
 
   const history = phone ? getConversation(phone, 6) : [];
-  const systemPrompt = buildSystemPrompt(customerName, userMessage);
+  const systemPrompt = buildSystemPrompt(customerName, userMessage, history);
 
   try {
     if (settings.aiProvider === "gemini" && settings.geminiApiKey) {
