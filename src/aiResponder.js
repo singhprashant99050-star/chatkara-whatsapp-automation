@@ -235,15 +235,11 @@ function buildLocalMenuReply(customerName, userMessage, history = []) {
       : `Noted! Just share ${!hasTime ? "the time" : "how many guests"} so I can confirm your table.`;
   }
 
-  if (/^(hi|hello|hey|namaste|namaskar|hlo)\b/i.test(text.trim())) {
+  if (/^(hi|hello|hey|namaste|नमस्ते|hlo)\b/i.test(text.trim())) {
     if (useHindi) {
-      return activeOffer
-        ? `*${settings.restaurantName}* में स्वागत है! आज *${activeOffer.title}* चल रहा है—क्या आज के लिए टेबल बुक करें?`
-        : `*${settings.restaurantName}* में स्वागत है! आज बिरयानी या पनीर टिक्का ट्राई करेंगे, या टेबल बुक करूँ?`;
+      return `हाँ जी, बताइए आज *${settings.restaurantName}* से क्या ऑर्डर या टेबल बुक करना है? 😊`;
     }
-    return activeOffer
-      ? `Welcome to *${settings.restaurantName}*${nameClean ? `, ${nameClean}` : ""}! Don't miss *${activeOffer.title}*—shall I book a table or share specials?`
-      : `Welcome to *${settings.restaurantName}*${nameClean ? `, ${nameClean}` : ""}! Our biryani and tandoori starters are fresh off the grill—want to book a table?`;
+    return `Haan ji! Bataiye aaj *${settings.restaurantName}* se kya lena pasand karenge? 😊`;
   }
 
   if (/(book|table|reserv|seat|टेबल|बुक)/i.test(text)) {
