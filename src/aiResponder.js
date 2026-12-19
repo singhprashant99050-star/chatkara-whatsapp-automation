@@ -387,25 +387,18 @@ function isGreetingOnly(userMessage) {
   );
 }
 
-function buildIncomingWelcomeMessage(customerName, userMessage) {
+function buildIncomingWelcomeMessage(customerName) {
   const settings = getSettings();
-  const useHindi = isHindiMessage(userMessage);
-  const nameClean = customerName && customerName !== "Guest" ? customerName : "";
-  const guestEn = nameClean ? `, ${nameClean}` : "";
-  const guestHi = nameClean ? ` ${nameClean} जी` : "";
+  const cleanName = String(customerName || "").trim();
+  const hasRealName = Boolean(cleanName && !/^(guest|friend)$/i.test(cleanName));
+  const guest = hasRealName ? `, ${cleanName}` : "";
   const activeOffer = getActiveOffer();
 
-  if (useHindi) {
-    const offerNote = activeOffer
-      ? `\n🎁 आज का स्पेशल ऑफर: *${activeOffer.title}* — ${activeOffer.message}`
-      : "";
-    return `*${settings.restaurantName}* में आपका हार्दिक स्वागत है${guestHi}! 🍽️✨\nरातु रोड, राँची से जुड़ने के लिए धन्यवाद! पूरा PDF मेन्यू पाने के लिए *"Menu"* लिखें या किसी भी डिश व टेबल बुकिंग के बारे में पूछें। 😊${offerNote}`;
-  }
-
-  const offerNote = activeOffer
-    ? `\n🎁 Today's Special: *${activeOffer.title}* — ${activeOffer.message}`
+  const offerLine = activeOffer
+    ? `\n\n🎁 *Special Offer:* *${activeOffer.title}* — ${activeOffer.message}`
     : "";
-  return `Warm welcome to *${settings.restaurantName}*${guestEn}! 🍽️✨\nThank you for messaging us at Ratu Road, Ranchi! Reply *"Menu"* anytime for our full menu PDF, or ask about dishes, offers, or table booking. 😊${offerNote}`;
+
+  return `Welcome to *${settings.restaurantName}*${guest}! 😊🍽️\nRatu Road, Ranchi mein aapka dil se swagat hai — yahan har dish mein milega taaza swaad aur asli zayka.${offerLine}\nBataiye, aaj aapke liye kya special serve karein? ✨`;
 }
 
 module.exports = {
