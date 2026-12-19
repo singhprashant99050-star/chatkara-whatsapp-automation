@@ -38,6 +38,7 @@ RUN npm ci --omit=dev
 
 COPY src ./src
 COPY public ./public
+COPY assets ./assets
 COPY .env.example ./.env.example
 COPY menu-data.js ./menu-data.js
 
