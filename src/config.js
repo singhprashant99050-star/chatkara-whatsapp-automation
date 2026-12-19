@@ -30,13 +30,14 @@ const DEFAULT_SETTINGS = {
   ownerTakeoverCooldownMinutes: 30,
   monthEndReminderHour: 11,
   reviewMessageTemplate:
-    "Warm welcome to *{restaurant}*, {name}! 🍽️✨\n\nThank you for checking in with us at Ratu Road, Ranchi — we're thrilled to serve you today! 😊\nReply *\"Menu\"* anytime right here to get our full menu PDF, or ask for chef specials & offers.\n\n⭐ If you enjoyed your experience, please spare 20 seconds to share your Google Review:\n{reviewUrl}\n\nWarm regards,\nTeam *{restaurant}*",
+    "Welcome to *{restaurant}*, {name}! 😊🍽️\n\nRatu Road, Ranchi mein aane ke liye dil se shukriya — umeed hai aapko humara swaad aur service bahut pasand aayi hogi! ✨\n\n⭐ Agar aapko humara khana accha laga, toh 20 second nikaal kar apna Google Review zaroor share karein:\n{reviewUrl}\n\nWarm regards,\nTeam *{restaurant}* ❤️",
   monthEndMessageTemplate:
-    "Hi {name}! 😊 We missed you at *{restaurant}* this month!\n\n{offerLine}Drop by soon or reply right here to book a table or order your favorites! 🍛✨"
+    "Hi {name}! 😊 Is mahine *{restaurant}* mein aapki kami khal rahi hai!\n\n{offerLine}Jald aaiye ya yahin message karke apni pasand ka table ya order book karein! 🍛✨"
 };
 
 const LEGACY_REVIEW_TEMPLATES = [
-  "Hi {name}! 🙏 Thank you for dining with *{restaurant}*! We hope you loved the food. 😊\n\nIf you have 30 seconds, we'd really appreciate a quick Google Review:\n{reviewUrl}\n\nHope to see you again soon! 🍽️"
+  "Hi {name}! 🙏 Thank you for dining with *{restaurant}*! We hope you loved the food. 😊\n\nIf you have 30 seconds, we'd really appreciate a quick Google Review:\n{reviewUrl}\n\nHope to see you again soon! 🍽️",
+  "Warm welcome to *{restaurant}*, {name}! 🍽️✨\n\nThank you for checking in with us at Ratu Road, Ranchi — we're thrilled to serve you today! 😊\nReply *\"Menu\"* anytime right here to get our full menu PDF, or ask for chef specials & offers.\n\n⭐ If you enjoyed your experience, please spare 20 seconds to share your Google Review:\n{reviewUrl}\n\nWarm regards,\nTeam *{restaurant}*"
 ];
 
 function ensureDataDir() {
