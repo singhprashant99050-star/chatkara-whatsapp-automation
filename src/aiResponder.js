@@ -28,8 +28,8 @@ function cleanShortReply(raw) {
   }
 
   let out = unique.join(" ").trim();
-  if (out.length > 260) {
-    out = `${out.slice(0, 257).trim()}...`;
+  if (out.length > 175) {
+    out = `${out.slice(0, 172).trim()}...`;
   }
   return out || text;
 }
@@ -83,9 +83,9 @@ function buildSystemPrompt(customerName, userMessage, history = []) {
     `Strict Rules:`,
     `1. Talk ONLY about ${settings.restaurantName}'s food, dishes, taste, prices, offers, ordering, or table booking. If off-topic, steer politely back to ${settings.restaurantName}.`,
     `2. Gently convince the customer to try a dish, visit today, place an order, or book a table.`,
-    `3. Keep replies VERY SHORT and direct: maximum 1-2 crisp sentences (under 35 words total). NEVER repeat the same sentence or dish twice.`,
+    `3. Keep conversation replies VERY SHORT and crisp: 1-2 tiny sentences (under 20 words total). NEVER repeat the same sentence or dish twice, and NEVER tell them "reply Menu to see menu".`,
     `4. Quote only dishes & prices from the list above. NEVER say owner/manager will reply—handle every question directly yourself.`,
-    `5. Default to friendly English; reply in Hindi/Hinglish only if the customer writes in Hindi/Hinglish.`,
+    `5. Use friendly Hinglish if the customer greets or chats casually or writes in Hindi/Hinglish; use clean English only if they clearly ask in full formal English.`,
     nameLine
   ].join("\n\n");
 }
@@ -218,8 +218,9 @@ function buildLocalMenuReply(customerName, userMessage, history = []) {
   const activeOffer = getActiveOffer();
   const useHindi = isHindiMessage(userMessage);
   const nameClean = customerName && customerName !== "Guest" ? customerName : "";
-  const lastAssistant = [...history].reverse().find((m) => m.role === "assistant")?.text || "";
-  const inTableBookingFlow = /book a table|टेबल बुक/i.test(lastAssistant);
+  const inTableBookingFlow = /book a table|टेबल बुक|kitne log|kitne baje/i.test(
+    [...history].reverse().find((m) => m.role === "assistant")?.text || ""
+  );
 
   if (inTableBookingFlow) {
     const hasGuestCount = /\b(\d+|one|two|three|four|five|six|seven|eight|nine|ten)\s*(people|persons|guests|log|लोग|जन)/i.test(text);
@@ -234,7 +235,7 @@ function buildLocalMenuReply(customerName, userMessage, history = []) {
       : `Noted! Just share ${!hasTime ? "the time" : "how many guests"} so I can confirm your table.`;
   }
 
-  if (/^(hi|hello|hey|namaste|नमस्ते|hlo)\b/i.test(text.trim())) {
+  if (/^(hi|hello|hey|namaste|namaskar|hlo)\b/i.test(text.trim())) {
     if (useHindi) {
       return activeOffer
         ? `*${settings.restaurantName}* में स्वागत है! आज *${activeOffer.title}* चल रहा है—क्या आज के लिए टेबल बुक करें?`
@@ -346,6 +347,17 @@ async function generateHumanReply({ phone, customerName, userMessage }) {
     };
   }
 
+  const activeOffer = getActiveOffer();
+  if (activeOffer && /\b(offer|offers|discount|deal|deals|specials?)\b|ऑफर|छूट/i.test(userMessage)) {
+    const validLine = activeOffer.validUntil ? `\n⏳ *Valid:* ${activeOffer.validUntil}` : "";
+    const offerReply = `🎁 *${activeOffer.title}*\n\n${activeOffer.message}${validLine}\n\nBataiye, aaj kaunsa combo ya dish aapke liye book karein? 😊`;
+    return {
+      reply: offerReply,
+      engine: "active-offer",
+      sendMenuPdf: false
+    };
+  }
+
   const history = phone ? getConversation(phone, 6) : [];
   const systemPrompt = buildSystemPrompt(customerName, userMessage, history);
 
@@ -392,13 +404,16 @@ function buildIncomingWelcomeMessage(customerName) {
   const cleanName = String(customerName || "").trim();
   const hasRealName = Boolean(cleanName && !/^(guest|friend)$/i.test(cleanName));
   const guest = hasRealName ? `, ${cleanName}` : "";
-  const activeOffer = getActiveOffer();
 
-  const offerLine = activeOffer
-    ? `\n\n🎁 *Special Offer:* *${activeOffer.title}* — ${activeOffer.message}`
-    : "";
-
-  return `Welcome to *${settings.restaurantName}*${guest}! 😊🍽️\nRatu Road, Ranchi mein aapka dil se swagat hai — yahan har dish mein milega taaza swaad aur asli zayka.${offerLine}\nBataiye, aaj aapke liye kya special serve karein? ✨`;
+  return [
+    `Welcome to *${settings.restaurantName}* restaurant${guest}! 😊🍽️`,
+    ``,
+    `Aapka dil se swagat hai! Humein bahut khushi hui ki aapne humse sampark kiya. Yahan aapko har dish ekdum taaza, asli masalon ke chatpate swaad aur pure pyaar ke saath tayaar milti hai, jahan har ek bite yaadgar ban jaati hai. ✨`,
+    ``,
+    `Chahe family dinner ka plan ho, doston ke saath hangout ho, ya bas kuch lazeez aur garma-garam khane ka mann ho — hum aapki seva ke liye hamesha tayaar hain.`,
+    ``,
+    `Bataiye, aaj aapke liye kya special serve karein? 🙏`
+  ].join("\n");
 }
 
 module.exports = {
