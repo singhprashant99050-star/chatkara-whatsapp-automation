@@ -305,9 +305,39 @@ app.get("/api/logs", (_req, res) => {
   res.json({ logs: listLogs(40) });
 });
 
+function getIstMinutes() {
+  const parts = new Intl.DateTimeFormat("en-GB", {
+    timeZone: "Asia/Kolkata",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false
+  }).formatToParts(new Date());
+  const hh = Number(parts.find((p) => p.type === "hour")?.value || 0);
+  const mm = Number(parts.find((p) => p.type === "minute")?.value || 0);
+  return hh * 60 + mm;
+}
+
+function startKeepAliveLoop() {
+  if (!process.env.RENDER && !process.env.RENDER_EXTERNAL_URL) return;
+  const selfUrl = process.env.RENDER_EXTERNAL_URL || "https://chatkara-whatsapp-automation.onrender.com";
+  const peerUrl = "https://whatsapp-personal-multibot.onrender.com";
+  const tick = () => {
+    const mins = getIstMinutes();
+    if (mins >= 11 * 60 + 30 && mins <= 23 * 60) {
+      fetch(`${selfUrl.replace(/\/+$/, "")}/health`, { signal: AbortSignal.timeout(15000) }).catch(() => {});
+    }
+    if (mins >= 7 * 60 && mins <= 19 * 60 + 30) {
+      fetch(`${peerUrl}/health`, { signal: AbortSignal.timeout(15000) }).catch(() => {});
+    }
+  };
+  const timer = setInterval(tick, 4 * 60 * 1000);
+  if (typeof timer.unref === "function") timer.unref();
+}
+
 async function startServer({ skipWhatsApp = false } = {}) {
   await cloudStore.restoreAppData(DATA_DIR);
   startSchedulers();
+  startKeepAliveLoop();
   if (!skipWhatsApp) {
     whatsapp.start();
   }
