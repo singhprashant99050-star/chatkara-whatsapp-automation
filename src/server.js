@@ -6,6 +6,7 @@ const cloudStore = require("./cloudStore");
 const {
   listCustomers,
   upsertCustomer,
+  updateCustomerFields,
   recordVisit,
   listOffers,
   createOffer,
@@ -14,7 +15,7 @@ const {
   addLog
 } = require("./store");
 const { getMenuSummary } = require("./menuLoader");
-const { generateHumanReply } = require("./aiResponder");
+const { generateHumanReply, buildIncomingWelcomeMessage } = require("./aiResponder");
 const whatsapp = require("./whatsappClient");
 const { setupAuthRoutes, refreshAuthCookie } = require("./authMiddleware");
 const {
@@ -99,8 +100,27 @@ app.post("/api/visits", (req, res) => {
     });
     addLog(
       "visit",
-      `Visit logged for ${customer.name} (${customer.phone}) via ${customer.source} — welcome & review scheduled in ${waitMins} min(s)`
+      `Visit logged for ${customer.name} (${customer.phone}) via ${customer.source} — immediate welcome queued & review scheduled in ${waitMins} min(s)`
     );
+
+    const waStatus = whatsapp.getStatus().status;
+    const needsCheckinWelcome = !customer?.welcomeSentAt || Number(customer?.welcomeVersion || 0) < 5;
+    if (!sendReviewNow && needsCheckinWelcome && settings.welcomeOnVisit !== false && waStatus !== "stopped" && waStatus !== "disconnected") {
+      const welcomeText = buildIncomingWelcomeMessage(customer.name);
+      whatsapp.enqueueMessage({
+        phone: customer.phone,
+        chatId: customer.chatId || undefined,
+        text: welcomeText,
+        reason: "Check-in Welcome Message",
+        onSent: () => {
+          updateCustomerFields(customer.phone, {
+            welcomeSentAt: new Date().toISOString(),
+            welcomeVersion: 5,
+            offerVersionSent: null
+          });
+        }
+      });
+    }
 
     if (sendReviewNow) {
       processDueReviews();
