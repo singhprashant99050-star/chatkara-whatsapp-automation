@@ -111,8 +111,40 @@ class WhatsAppService {
     this.pendingBotSends = new Set();
     this.repliedMessageIds = new Set();
     this.recentUnreplied = new Map();
+    this.phoneLocks = new Map();
+    this.inFlightPhones = new Set();
     this.savedContacts = new Map();
     this.contactsPersistTimer = null;
+  }
+
+  rememberMessageId(msgId) {
+    if (!msgId) return;
+    this.repliedMessageIds.add(msgId);
+    if (this.repliedMessageIds.size > 500) {
+      const first = this.repliedMessageIds.values().next().value;
+      this.repliedMessageIds.delete(first);
+    }
+  }
+
+  async withPhoneLock(phone, fn) {
+    const key = String(phone || "unknown");
+    const prev = this.phoneLocks.get(key) || Promise.resolve();
+    let release;
+    const next = new Promise((resolve) => {
+      release = resolve;
+    });
+    this.phoneLocks.set(key, next);
+    this.inFlightPhones.add(key);
+    try {
+      await prev;
+      return await fn();
+    } finally {
+      release();
+      if (this.phoneLocks.get(key) === next) {
+        this.phoneLocks.delete(key);
+        this.inFlightPhones.delete(key);
+      }
+    }
   }
 
   loadSavedContacts() {
@@ -452,6 +484,10 @@ class WhatsAppService {
       return;
     }
 
+    const msgId = msg.key?.id;
+    if (msgId && this.repliedMessageIds.has(msgId)) return;
+    if (msgId) this.rememberMessageId(msgId);
+
     const lidPhone = remoteJid.endsWith("@lid")
       ? await resolveLidPhone(this.client, remoteJid)
       : "";
@@ -459,9 +495,6 @@ class WhatsAppService {
     const phone = normalizePhone(rawNumber) || rawNumber;
     const resolved = this.resolveContactName(msg, phone, remoteJid, lidPhone);
     const displayName = resolved.name;
-    const msgId = msg.key?.id;
-
-    if (msgId && this.repliedMessageIds.has(msgId)) return;
 
     if (!body) {
       if (hasAnyMedia(msg.message)) {
@@ -470,7 +503,6 @@ class WhatsAppService {
             ? "Got it! Please drop a text message so I can reply properly 😊"
             : "Thanks for reaching out to *CHATKARA*! 😊 Please send a text message (such as a dish name, offer inquiry, or table booking) so I can help right away.";
         await this.sendDirect(remoteJid, mediaReply);
-        if (msgId) this.repliedMessageIds.add(msgId);
         addLog("chat", `Replied to media-only message from ${displayName} (${phone})`);
       }
       return;
@@ -482,7 +514,6 @@ class WhatsAppService {
         remoteJid,
         "Got it! You've been unsubscribed from automated offers and reminders. Reply 'START' anytime if you'd like to rejoin. 🙏"
       );
-      if (msgId) this.repliedMessageIds.add(msgId);
       addLog("optout", `Customer ${phone} opted out`);
       return;
     }
@@ -493,105 +524,128 @@ class WhatsAppService {
         remoteJid,
         "Welcome back to *CHATKARA*! 😊 You'll now receive our latest offers and updates."
       );
-      if (msgId) this.repliedMessageIds.add(msgId);
       return;
     }
 
-    let customer = upsertCustomer({
-      phone,
-      chatId: remoteJid,
-      name: displayName,
-      source: "whatsapp"
-    });
-    if (resolved.isSaved && customer.name !== displayName) {
-      customer = updateCustomerFields(phone, { name: displayName }) || customer;
-    }
-    appendConversation(phone, "user", body);
+    await this.withPhoneLock(phone, async () => {
+      let customer = upsertCustomer({
+        phone,
+        chatId: remoteJid,
+        name: displayName,
+        source: "whatsapp"
+      });
+      if (resolved.isSaved && customer.name !== displayName) {
+        customer = updateCustomerFields(phone, { name: displayName }) || customer;
+      }
+      appendConversation(phone, "user", body);
 
-    this.recentUnreplied.set(phone, {
-      chatId: remoteJid,
-      msgId,
-      phone,
-      name: customer.name,
-      unreadCount: 1,
-      lastMessage: body,
-      at: new Date().toISOString()
-    });
-
-    const settings = getSettings();
-    if (!settings.autoReplyEnabled) return;
-
-    if (customer.lastOwnerReplyAt) {
-      const elapsedMins =
-        (Date.now() - new Date(customer.lastOwnerReplyAt).getTime()) / (60 * 1000);
-      if (elapsedMins < settings.ownerTakeoverCooldownMinutes) {
-        addLog("chat", `Skipped auto-reply for ${customer.name} (${phone}): owner replied recently`);
+      const settings = getSettings();
+      if (!settings.autoReplyEnabled) {
+        this.recentUnreplied.set(phone, {
+          chatId: remoteJid,
+          msgId,
+          phone,
+          name: customer.name,
+          unreadCount: 1,
+          lastMessage: body,
+          at: new Date().toISOString()
+        });
         return;
       }
-    }
 
-    const typingJids = [remoteJid, msg.key?.remoteJidAlt].filter(Boolean);
-    const { reply, engine } = await runWithTypingPresence(
-      this.client,
-      msg.key,
-      typingJids,
-      () =>
-        this.deliverAutoReply({
-          chatId: remoteJid,
-          customer,
-          phone,
-          userMessage: body
-        }),
-      { minTypingMs: 450 }
-    );
-    clearTypingPresence(this.client, typingJids);
-
-    if (msgId) {
-      this.repliedMessageIds.add(msgId);
-      if (this.repliedMessageIds.size > 500) {
-        const first = this.repliedMessageIds.values().next().value;
-        this.repliedMessageIds.delete(first);
+      if (customer.lastOwnerReplyAt) {
+        const elapsedMins =
+          (Date.now() - new Date(customer.lastOwnerReplyAt).getTime()) / (60 * 1000);
+        if (elapsedMins < settings.ownerTakeoverCooldownMinutes) {
+          addLog("chat", `Skipped auto-reply for ${customer.name} (${phone}): owner replied recently`);
+          return;
+        }
       }
-    }
-    this.recentUnreplied.delete(phone);
-    addLog("chat", `Auto-replied to ${customer.name} (${phone}) via ${engine}`);
+
+      const typingJids = [remoteJid, msg.key?.remoteJidAlt].filter(Boolean);
+      try {
+        const { engine } = await runWithTypingPresence(
+          this.client,
+          msg.key,
+          typingJids,
+          () =>
+            this.deliverAutoReply({
+              chatId: remoteJid,
+              customer,
+              phone,
+              userMessage: body
+            }),
+          { minTypingMs: 450 }
+        );
+        clearTypingPresence(this.client, typingJids);
+
+        this.recentUnreplied.delete(phone);
+        addLog("chat", `Auto-replied to ${customer.name} (${phone}) via ${engine}`);
+      } catch (err) {
+        clearTypingPresence(this.client, typingJids);
+        this.recentUnreplied.set(phone, {
+          chatId: remoteJid,
+          msgId,
+          phone,
+          name: customer.name,
+          unreadCount: 1,
+          lastMessage: body,
+          at: new Date().toISOString()
+        });
+        throw err;
+      }
+    });
   }
 
   async deliverAutoReply({ chatId, customer, phone, userMessage }) {
-    const needsWelcome = !customer?.welcomeSentAt || Number(customer?.welcomeVersion || 0) < 4;
+    const WELCOME_VERSION = 5;
+    const latestCustomer = findCustomer(phone) || customer;
+    const needsWelcome =
+      !latestCustomer?.welcomeSentAt ||
+      Number(latestCustomer?.welcomeVersion || 0) < WELCOME_VERSION;
     if (needsWelcome) {
-      const welcomeText = buildIncomingWelcomeMessage(customer?.name, userMessage);
-      await this.sendDirect(chatId, welcomeText);
       const sentAt = new Date().toISOString();
-      updateCustomerFields(phone, { welcomeSentAt: sentAt, welcomeVersion: 4, offerVersionSent: null });
-      if (customer) {
-        customer.welcomeSentAt = sentAt;
-        customer.welcomeVersion = 4;
-        customer.offerVersionSent = null;
+      updateCustomerFields(phone, {
+        welcomeSentAt: sentAt,
+        welcomeVersion: WELCOME_VERSION,
+        offerVersionSent: null
+      });
+      if (latestCustomer) {
+        latestCustomer.welcomeSentAt = sentAt;
+        latestCustomer.welcomeVersion = WELCOME_VERSION;
+        latestCustomer.offerVersionSent = null;
       }
+      const welcomeText = buildIncomingWelcomeMessage(latestCustomer?.name, userMessage);
+      await this.sendDirect(chatId, welcomeText);
       appendConversation(phone, "assistant", welcomeText);
 
       if (isGreetingOnly(userMessage)) {
         return { reply: welcomeText, engine: "welcome-greeting" };
       }
       await wait(350);
+    } else if (
+      isGreetingOnly(userMessage) &&
+      latestCustomer?.welcomeSentAt &&
+      Date.now() - new Date(latestCustomer.welcomeSentAt).getTime() < 20000
+    ) {
+      return { reply: "", engine: "duplicate-greeting-skip" };
     }
 
     const activeOffer = getActiveOffer();
     const isDirectOfferAsk = /\b(offer|offers|discount|deal|deals|specials?)\b|ऑफर|छूट/i.test(userMessage);
-    if (activeOffer && !isDirectOfferAsk && customer?.offerVersionSent !== activeOffer.id) {
+    if (activeOffer && !isDirectOfferAsk && latestCustomer?.offerVersionSent !== activeOffer.id) {
+      updateCustomerFields(phone, { offerVersionSent: activeOffer.id });
+      if (latestCustomer) latestCustomer.offerVersionSent = activeOffer.id;
       const validLine = activeOffer.validUntil ? `\n⏳ *Valid:* ${activeOffer.validUntil}` : "";
       const offerMsg = `🎁 *${activeOffer.title}*\n\n${activeOffer.message}${validLine}`;
       await this.sendDirect(chatId, offerMsg);
-      updateCustomerFields(phone, { offerVersionSent: activeOffer.id });
-      if (customer) customer.offerVersionSent = activeOffer.id;
       appendConversation(phone, "assistant", offerMsg);
       await wait(350);
     }
 
     const { reply, engine, sendMenuPdf, pdfPath } = await generateHumanReply({
       phone,
-      customerName: customer?.name,
+      customerName: latestCustomer?.name,
       userMessage
     });
 
@@ -625,19 +679,26 @@ class WhatsAppService {
     const replied = [];
     for (const item of unread) {
       if (!item.lastMessage) continue;
-      const customer = findCustomer(item.phone);
-      if (customer?.optedOut) continue;
+      if (this.inFlightPhones.has(item.phone)) continue;
+      const atMs = item.at ? new Date(item.at).getTime() : 0;
+      if (atMs && Date.now() - atMs < 15000) continue;
 
-      const { reply, engine } = await this.deliverAutoReply({
-        chatId: item.chatId,
-        customer,
-        phone: item.phone,
-        userMessage: item.lastMessage
+      await this.withPhoneLock(item.phone, async () => {
+        if (!this.recentUnreplied.has(item.phone)) return;
+        const customer = findCustomer(item.phone);
+        if (customer?.optedOut) return;
+
+        const { reply, engine } = await this.deliverAutoReply({
+          chatId: item.chatId,
+          customer,
+          phone: item.phone,
+          userMessage: item.lastMessage
+        });
+        this.rememberMessageId(item.msgId);
+        this.recentUnreplied.delete(item.phone);
+        addLog("chat", `Auto-replied (catchup) to ${item.name} (${item.phone}) via ${engine}`);
+        replied.push({ phone: item.phone, chatId: item.chatId, userMessage: item.lastMessage, reply });
       });
-      if (item.msgId) this.repliedMessageIds.add(item.msgId);
-      this.recentUnreplied.delete(item.phone);
-      addLog("chat", `Auto-replied (catchup) to ${item.name} (${item.phone}) via ${engine}`);
-      replied.push({ phone: item.phone, chatId: item.chatId, userMessage: item.lastMessage, reply });
     }
     return replied;
   }
@@ -736,7 +797,6 @@ class WhatsAppService {
       return;
     }
     this.processingQueue = true;
-
     try {
       while (this.queue.length > 0 && this.status === "ready") {
         const job = this.queue.shift();
