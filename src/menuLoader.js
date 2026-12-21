@@ -178,7 +178,7 @@ function isFullMenuRequest(userMessage) {
   if (isExplicitFullMenu) return true;
 
   const asksMenuOrList =
-    /\b(menu|menue|rate\s*card|price\s*list|food\s*list|dishes\s*list|all\s*items|all\s*dishes)\b|क[्य]?[ा]?\s*क[्य]?[ा]?\s*(ह[ैे]|मिलत[ाे]|बना|रखत[ेा])|kya\s*kya\s*(hai|milta|banta)|मेन्यू|मेनू|रेट\s*लिस्ट/i.test(
+    /\b(menu|menue|rate\s*card|price\s*list|food\s*list|dishes\s*list|all\s*items|all\s*dishes|what\s+food|what\s+do\s+you\s+(serve|have)|dishes\s+available)\b|क[्य]?[ा]?\s*क[्य]?[ा]?\s*(खाना|ह[ैे]|मिलत[ाे]|मिल\s*रहा|बना|रखत[ेा])|\bkya[\s-]*kya\b[\s\S]{0,25}\b(khana|khane|hai|milta|mil\s*raha|banta|dish|dishes)\b|khane\s*mein\s*kya|yahan\s*kya\s*(milta|mil\s*raha)|मेन्यू|मेनू|रेट\s*लिस्ट/i.test(
       q
     );
   if (!asksMenuOrList) return false;
@@ -189,16 +189,44 @@ function isFullMenuRequest(userMessage) {
   return true;
 }
 
+const MENU_STOPWORDS = new Set([
+  "the", "and", "for", "with", "from", "this", "that", "these", "those",
+  "what", "where", "when", "why", "who", "how", "which", "whose", "whom",
+  "are", "was", "were", "will", "would", "can", "could", "should", "have", "has", "had",
+  "you", "your", "yours", "they", "their", "our", "ours", "her", "his", "its",
+  "located", "location", "address", "place", "timing", "timings", "hours", "open", "close",
+  "today", "tonight", "tomorrow", "now", "here", "there", "please", "pls",
+  "restaurant", "chatkara", "hotel", "food", "dish", "dishes", "item", "items", "menu",
+  "want", "need", "like", "give", "send", "show", "tell", "know", "about", "some", "any",
+  "yes", "nope", "nahi", "haan", "han", "ok", "okay", "thanks", "thank", "bye", "sir", "bro",
+  "hai", "hain", "kya", "kaun", "kon", "kahan", "kaha", "kab", "kaise", "kyu", "kyun",
+  "mein", "par", "liye", "wala", "wali", "wale", "yahan", "yaha", "wahan", "abhi",
+  "mil", "raha", "rahi", "rahe", "milta", "milti", "chahiye", "batao", "batayein", "bhejo", "dikhao",
+  "khana", "khane", "karo", "karna", "karein", "dena", "lena", "hoga", "hum", "aap", "tum", "main"
+]);
+
+function escapeRegex(str) {
+  return str.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
 /**
  * Find up to `limit` menu items relevant to a customer's query text.
  */
 function searchMenu(query, limit = 12) {
   const { items, categories } = loadMenu();
-  const q = String(query || "").toLowerCase().trim();
-  if (!q) return items.slice(0, limit);
+  const q = String(query || "")
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}\s]+/gu, " ")
+    .trim();
+  if (!q) return [];
 
-  const tokens = q.split(/\s+/).filter((t) => t.length >= 2);
+  const tokens = q
+    .split(/\s+/)
+    .filter((t) => t.length >= 3 && !MENU_STOPWORDS.has(t));
+  if (tokens.length === 0) return [];
+
   const categoryMap = new Map(categories.map((c) => [c.id, c.name.toLowerCase()]));
+  const phraseMatch = tokens.join(" ");
 
   const scored = [];
   for (const item of items) {
@@ -207,11 +235,12 @@ function searchMenu(query, limit = 12) {
     }`.toLowerCase();
 
     let score = 0;
-    if (haystack.includes(q)) score += 10;
+    if (phraseMatch.length >= 4 && haystack.includes(phraseMatch)) score += 10;
     for (const token of tokens) {
-      if (haystack.includes(token)) score += 3;
+      const wordRe = new RegExp(`(?:^|[^a-z0-9])${escapeRegex(token)}(?:$|[^a-z0-9])`);
+      if (wordRe.test(haystack)) score += 4;
     }
-    if (score > 0) {
+    if (score >= 4) {
       scored.push({ item, score });
     }
   }
