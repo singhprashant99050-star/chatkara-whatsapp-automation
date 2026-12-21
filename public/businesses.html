@@ -1,0 +1,358 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Business Workspaces — Multi-Business WhatsApp Automation</title>
+  <style>
+    :root {
+      --bg: #0b0f17;
+      --card: #121826;
+      --card-border: #1e293b;
+      --text: #f1f5f9;
+      --muted: #94a3b8;
+      --accent: #22c55e;
+      --accent-dark: #16a34a;
+      --gold: #f59e0b;
+      --danger: #ef4444;
+      --blue: #3b82f6;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.5;
+    }
+    header {
+      background: linear-gradient(135deg, #0f172a 0%, #14281d 100%);
+      border-bottom: 1px solid var(--card-border);
+      padding: 18px 24px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    .brand h1 { margin: 0; font-size: 1.3rem; display: flex; align-items: center; gap: 10px; }
+    .brand small { color: var(--muted); font-size: 0.85rem; }
+    .nav-actions { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+    a.nav-btn, button.nav-btn {
+      padding: 8px 14px;
+      border-radius: 10px;
+      font-size: 0.85rem;
+      font-weight: 600;
+      text-decoration: none;
+      border: 1px solid var(--card-border);
+      background: rgba(255,255,255,0.04);
+      color: var(--text);
+      cursor: pointer;
+    }
+    a.nav-btn:hover, button.nav-btn:hover { background: rgba(255,255,255,0.1); }
+    .nav-btn.active { border-color: var(--accent); background: rgba(34,197,94,0.14); color: #86efac; }
+    .container { max-width: 1260px; margin: 24px auto; padding: 0 20px 60px; }
+    .grid { display: grid; grid-template-columns: 380px 1fr; gap: 22px; align-items: start; }
+    @media (max-width: 960px) { .grid { grid-template-columns: 1fr; } }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--card-border);
+      border-radius: 14px;
+      padding: 20px;
+    }
+    .card h2 { margin: 0 0 14px; font-size: 1.05rem; }
+    label { display: block; font-size: 0.8rem; color: var(--muted); margin: 10px 0 4px; }
+    input, select, textarea {
+      width: 100%;
+      padding: 9px 11px;
+      border-radius: 9px;
+      border: 1px solid #283548;
+      background: #0b111d;
+      color: var(--text);
+      font-size: 0.9rem;
+      outline: none;
+    }
+    input:focus, select:focus, textarea:focus { border-color: var(--accent); }
+    textarea { min-height: 76px; resize: vertical; font-family: inherit; }
+    button {
+      padding: 10px 16px;
+      border-radius: 9px;
+      border: none;
+      font-weight: 600;
+      font-size: 0.88rem;
+      cursor: pointer;
+    }
+    .btn-primary { background: var(--accent); color: #052e16; width: 100%; margin-top: 14px; }
+    .btn-primary:hover { background: var(--accent-dark); color: #fff; }
+    .btn-secondary { background: #1e293b; color: var(--text); }
+    .btn-blue { background: rgba(59,130,246,0.18); color: #93c5fd; border: 1px solid rgba(59,130,246,0.35); }
+    .btn-danger { background: rgba(239,68,68,0.16); color: #fca5a5; border: 1px solid rgba(239,68,68,0.35); }
+    .biz-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 16px; }
+    .biz-card {
+      background: #0f1623;
+      border: 1px solid #243247;
+      border-radius: 14px;
+      padding: 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .biz-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }
+    .biz-title { font-size: 1.08rem; font-weight: 700; margin: 0; }
+    .biz-type {
+      display: inline-block;
+      font-size: 0.72rem;
+      padding: 3px 9px;
+      border-radius: 999px;
+      background: rgba(245,158,11,0.14);
+      color: #fcd34d;
+      border: 1px solid rgba(245,158,11,0.3);
+      margin-top: 4px;
+    }
+    .status-pill {
+      font-size: 0.75rem;
+      font-weight: 700;
+      padding: 4px 10px;
+      border-radius: 999px;
+      background: rgba(255,255,255,0.06);
+      color: var(--muted);
+      white-space: nowrap;
+    }
+    .status-pill.ready { background: rgba(34,197,94,0.16); color: #4ade80; }
+    .status-pill.qr { background: rgba(245,158,11,0.16); color: #fbbf24; }
+    .stats-row {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 8px;
+      background: #0b101b;
+      padding: 10px;
+      border-radius: 10px;
+      text-align: center;
+      font-size: 0.8rem;
+    }
+    .stats-row b { display: block; font-size: 1.05rem; color: var(--text); }
+    .stats-row span { color: var(--muted); font-size: 0.72rem; }
+    .cred-box {
+      background: rgba(34,197,94,0.07);
+      border: 1px dashed rgba(34,197,94,0.35);
+      border-radius: 9px;
+      padding: 9px 11px;
+      font-size: 0.8rem;
+      color: #cbd5e1;
+      word-break: break-all;
+    }
+    .actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 4px; }
+    .actions a, .actions button { padding: 7px 11px; font-size: 0.8rem; text-decoration: none; border-radius: 8px; font-weight: 600; }
+    .empty {
+      padding: 40px 20px;
+      text-align: center;
+      color: var(--muted);
+      border: 1px dashed #293548;
+      border-radius: 14px;
+    }
+    .toast {
+      position: fixed; bottom: 20px; right: 20px; background: #1e293b; color: #fff;
+      padding: 12px 18px; border-radius: 10px; border-left: 4px solid var(--accent);
+      display: none; z-index: 999; max-width: 380px;
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <h1>🏢 Multi-Business Manager</h1>
+      <small>Create &amp; manage isolated WhatsApp automation workspaces for each business owner</small>
+    </div>
+    <div class="nav-actions">
+      <a class="nav-btn" href="/">🍽️ CHATKARA Main</a>
+      <a class="nav-btn active" href="/businesses">🏢 Businesses</a>
+      <button class="nav-btn" onclick="logout()">🔒 Logout</button>
+    </div>
+  </header>
+
+  <div class="container">
+    <div class="grid">
+      <div class="card">
+        <h2>➕ Add New Business</h2>
+        <form id="createBizForm" onsubmit="createBusiness(event)">
+          <label>Business Name *</label>
+          <input id="bizName" placeholder="e.g. Royal Salon / Spice Junction" required />
+
+          <label>Business Category</label>
+          <select id="bizType">
+            <option value="Restaurant / Cafe">Restaurant / Cafe</option>
+            <option value="Salon &amp; Spa">Salon &amp; Spa</option>
+            <option value="Clinic / Healthcare">Clinic / Healthcare</option>
+            <option value="Retail Store / Showroom">Retail Store / Showroom</option>
+            <option value="Gym &amp; Fitness">Gym &amp; Fitness</option>
+            <option value="Hotel / Resort">Hotel / Resort</option>
+            <option value="Coaching / Education">Coaching / Education</option>
+            <option value="Service Business">Other Service Business</option>
+          </select>
+
+          <label>Location / Address (optional)</label>
+          <input id="bizLocation" placeholder="Address or Google Maps link" />
+
+          <label>Business Phone (optional)</label>
+          <input id="bizPhone" placeholder="e.g. 09876543210" />
+
+          <label>Working Hours</label>
+          <input id="bizHours" value="10:00 AM - 10:00 PM (Mon-Sun)" />
+
+          <label>Google Review Link</label>
+          <input id="bizReviewUrl" placeholder="https://g.page/r/.../review" />
+
+          <label>Owner Passcode (leave blank to auto-generate)</label>
+          <input id="bizPasscode" placeholder="Min 4 chars (given to business owner)" />
+
+          <label>Initial Catalog / Services / Menu (optional, 1 per line: Item - ₹Price)</label>
+          <textarea id="bizCatalog" placeholder="Haircut - ₹250&#10;Facial Gold - ₹999&#10;Paneer Tikka - ₹220"></textarea>
+
+          <button type="submit" class="btn-primary">Create Isolated Business Page</button>
+        </form>
+      </div>
+
+      <div class="card">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px;gap:10px;">
+          <h2 style="margin:0;">Active Client Workspaces</h2>
+          <button class="btn-secondary" onclick="loadBusinesses()" style="padding:7px 12px;font-size:0.82rem;">↻ Refresh</button>
+        </div>
+        <div id="bizList" class="biz-grid">
+          <div class="empty">Loading businesses...</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast"></div>
+
+  <script>
+    function showToast(msg, isError = false) {
+      const el = document.getElementById("toast");
+      el.textContent = msg;
+      el.style.borderLeftColor = isError ? "#ef4444" : "#22c55e";
+      el.style.display = "block";
+      clearTimeout(window.__t);
+      window.__t = setTimeout(() => { el.style.display = "none"; }, 3600);
+    }
+
+    function esc(s) {
+      return String(s || "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+    }
+
+    async function api(url, opts = {}) {
+      const res = await fetch(url, {
+        headers: { "Content-Type": "application/json", ...(opts.headers || {}) },
+        ...opts
+      });
+      if (res.status === 401) { window.location.href = "/login"; return {}; }
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Request failed");
+      return data;
+    }
+
+    async function loadBusinesses() {
+      const container = document.getElementById("bizList");
+      try {
+        const data = await api("/api/businesses");
+        const list = data.businesses || [];
+        if (list.length === 0) {
+          container.innerHTML = '<div class="empty">No business clients created yet. Add one on the left to launch an isolated owner workspace!</div>';
+          return;
+        }
+        const origin = window.location.origin;
+        container.innerHTML = list.map((b) => {
+          const ownerUrl = `${origin}/b/${encodeURIComponent(b.id)}`;
+          const checkinUrl = `${origin}/b/${encodeURIComponent(b.id)}/checkin`;
+          const statusClass = b.whatsappStatus === "ready" ? "ready" : b.whatsappStatus === "qr" ? "qr" : "";
+          const statusLabel = b.whatsappStatus === "ready"
+            ? `Connected (${b.connectedPhone || "WA"})`
+            : String(b.whatsappStatus || "stopped").toUpperCase();
+          return `
+            <div class="biz-card">
+              <div class="biz-head">
+                <div>
+                  <h3 class="biz-title">${esc(b.name)}</h3>
+                  <span class="biz-type">${esc(b.businessType || "Business")}</span>
+                </div>
+                <span class="status-pill ${statusClass}">${esc(statusLabel)}</span>
+              </div>
+              <div class="stats-row">
+                <div><b>${b.customersCount || 0}</b><span>Customers</span></div>
+                <div><b>${b.offersCount || 0}</b><span>Offers</span></div>
+                <div><b>${b.menuCount || 0}</b><span>Items</span></div>
+              </div>
+              <div class="cred-box">
+                <div><b>Owner URL:</b> ${esc(ownerUrl)}</div>
+                <div><b>Passcode:</b> <code>${esc(b.ownerPasscode)}</code></div>
+              </div>
+              <div class="actions">
+                <a href="/b/${encodeURIComponent(b.id)}" class="btn-primary" style="width:auto;margin:0;text-align:center;">Open Workspace →</a>
+                <button class="btn-blue" onclick="copyShare('${esc(b.name)}','${esc(ownerUrl)}','${esc(b.ownerPasscode)}')">📋 Copy Share</button>
+                <a href="/b/${encodeURIComponent(b.id)}/checkin" target="_blank" class="btn-secondary">📱 Check-In QR</a>
+                <button class="btn-danger" onclick="removeBusiness('${esc(b.id)}','${esc(b.name)}')">Delete</button>
+              </div>
+            </div>
+          `;
+        }).join("");
+      } catch (err) {
+        container.innerHTML = `<div class="empty">Error: ${esc(err.message)}</div>`;
+      }
+    }
+
+    async function createBusiness(e) {
+      e.preventDefault();
+      try {
+        const res = await api("/api/businesses", {
+          method: "POST",
+          body: JSON.stringify({
+            name: document.getElementById("bizName").value,
+            businessType: document.getElementById("bizType").value,
+            location: document.getElementById("bizLocation").value,
+            phone: document.getElementById("bizPhone").value,
+            hours: document.getElementById("bizHours").value,
+            googleReviewUrl: document.getElementById("bizReviewUrl").value,
+            ownerPasscode: document.getElementById("bizPasscode").value,
+            catalogText: document.getElementById("bizCatalog").value
+          })
+        });
+        document.getElementById("createBizForm").reset();
+        document.getElementById("bizHours").value = "10:00 AM - 10:00 PM (Mon-Sun)";
+        showToast(`Created workspace for "${res.business.name}"! Passcode: ${res.business.ownerPasscode}`);
+        await loadBusinesses();
+      } catch (err) {
+        showToast(err.message, true);
+      }
+    }
+
+    async function copyShare(name, url, passcode) {
+      const msg = `*${name}* WhatsApp Automation Workspace\n🔗 Login Link: ${url}\n🔑 Passcode: ${passcode}`;
+      try {
+        await navigator.clipboard.writeText(msg);
+        showToast("Copied owner link & passcode!");
+      } catch {
+        prompt("Copy owner access details:", msg);
+      }
+    }
+
+    async function removeBusiness(id, name) {
+      if (!confirm(`Delete "${name}" and ALL its WhatsApp session, customers & offers permanently?`)) return;
+      try {
+        await api(`/api/businesses/${encodeURIComponent(id)}`, { method: "DELETE" });
+        showToast(`Deleted "${name}"`);
+        loadBusinesses();
+      } catch (err) {
+        showToast(err.message, true);
+      }
+    }
+
+    async function logout() {
+      await fetch("/api/auth/logout", { method: "POST" });
+      window.location.href = "/login";
+    }
+
+    loadBusinesses();
+    setInterval(loadBusinesses, 8000);
+  </script>
+</body>
+</html>
