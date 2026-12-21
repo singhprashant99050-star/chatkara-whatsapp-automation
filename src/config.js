@@ -11,8 +11,8 @@ const DEFAULT_SETTINGS = {
   restaurantHours: process.env.RESTAURANT_HOURS || "11:00 AM - 11:00 PM (Mon-Sun)",
   restaurantLocation:
     process.env.RESTAURANT_LOCATION ||
-    "Ground Floor, Plot No. 232, Rauniyar City Centre, Kishori Yadav Chowk, Ratu Road, Ranchi - 834001",
-  restaurantPhone: process.env.RESTAURANT_PHONE || "+91 93087 53934",
+    "Ground Floor, Plot No. 232, Rauniyar City Centre, Kishori Yadav Chowk, Ratu Road, Ranchi - 834001 | Google Maps: https://maps.app.goo.gl/gXihnw9M83gCi8Ze7",
+  restaurantPhone: process.env.RESTAURANT_PHONE || "09308753934",
   googleReviewUrl:
     process.env.GOOGLE_REVIEW_URL || "https://g.page/r/YOUR_GOOGLE_REVIEW_LINK/review",
   aiProvider: (process.env.AI_PROVIDER || "gemini").toLowerCase(),
