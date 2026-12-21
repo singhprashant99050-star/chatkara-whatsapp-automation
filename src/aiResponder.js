@@ -639,6 +639,9 @@ function buildIncomingWelcomeMessage(customerName) {
     ``,
     `Taaza garma-garam dishes, chatpate asli masalon ka lajawab swaad aur sukoon bhari family vibe — *${settings.restaurantName}* mein har bite dil jeet leti hai! 😋❤️`,
     ``,
+    `📍 *Address:* https://maps.app.goo.gl/gXihnw9M83gCi8Ze7`,
+    `📞 *For more info:* 09308753934`,
+    ``,
     `Bataiye aaj aapke liye kya special order karein ya family/friends ke saath table book karein? 🙏`
   ].join("\n");
 }
