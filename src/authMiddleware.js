@@ -34,29 +34,52 @@ function parseCookies(req) {
   return out;
 }
 
-function createSessionToken(password) {
+function createSessionToken(password, role = "admin") {
   const exp = Date.now() + SESSION_TTL_MS;
-  const payload = String(exp);
+  const payload = role === "admin" ? String(exp) : `${exp}|${role}`;
   const sig = crypto.createHmac("sha256", getSigningKey(password)).update(payload).digest("hex");
   return `${payload}.${sig}`;
 }
 
-function verifySessionToken(token, password) {
-  if (!token || typeof token !== "string") return false;
-  const parts = token.split(".");
-  if (parts.length !== 2) return false;
-  const [payload, sig] = parts;
-  const exp = Number(payload);
-  if (!Number.isFinite(exp) || Date.now() > exp) return false;
+function decodeSessionToken(token, password) {
+  if (!token || typeof token !== "string") return null;
+  const dotIdx = token.lastIndexOf(".");
+  if (dotIdx === -1) return null;
+  const payload = token.slice(0, dotIdx);
+  const sig = token.slice(dotIdx + 1);
+  if (!payload || !sig) return null;
+
   const expectedSig = crypto.createHmac("sha256", getSigningKey(password)).update(payload).digest("hex");
   const a = Buffer.from(sig, "utf8");
   const b = Buffer.from(expectedSig, "utf8");
-  return a.length === b.length && crypto.timingSafeEqual(a, b);
+  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return null;
+
+  const pipeIdx = payload.indexOf("|");
+  const expStr = pipeIdx === -1 ? payload : payload.slice(0, pipeIdx);
+  const role = pipeIdx === -1 ? "admin" : payload.slice(pipeIdx + 1);
+  const exp = Number(expStr);
+  if (!Number.isFinite(exp) || Date.now() > exp || !role) return null;
+
+  if (role.startsWith("biz:")) {
+    return { authenticated: true, role, businessId: role.slice(4) };
+  }
+  return { authenticated: true, role: "admin", businessId: null };
 }
 
-function isAuthenticated(req) {
+function getSession(req, { isBusinessActive } = {}) {
   const cookies = parseCookies(req);
-  return verifySessionToken(cookies[COOKIE_NAME], getExpectedPassword());
+  const session = decodeSessionToken(cookies[COOKIE_NAME], getExpectedPassword());
+  if (!session) return { authenticated: false, role: null, businessId: null };
+  if (session.businessId && typeof isBusinessActive === "function") {
+    if (!isBusinessActive(session.businessId)) {
+      return { authenticated: false, role: null, businessId: null };
+    }
+  }
+  return session;
+}
+
+function isAuthenticated(req, opts) {
+  return getSession(req, opts).authenticated;
 }
 
 function verifyPassword(candidate) {
@@ -83,16 +106,35 @@ function clearAuthCookie(res) {
   res.setHeader("Set-Cookie", `${COOKIE_NAME}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0`);
 }
 
-function setupAuthRoutes(app, publicDir, { allowPublicCheckin = false } = {}) {
+function setupAuthRoutes(
+  app,
+  publicDir,
+  { allowPublicCheckin = false, verifyBusinessPasscode = null, isBusinessActive = null } = {}
+) {
   app.get("/login", (req, res) => {
-    if (isAuthenticated(req)) {
-      return res.redirect("/");
+    const session = getSession(req, { isBusinessActive });
+    if (session.authenticated) {
+      return res.redirect(session.businessId ? `/b/${encodeURIComponent(session.businessId)}` : "/");
     }
     res.sendFile(path.join(publicDir, "login.html"));
   });
 
+  app.get("/b/:id/login", (req, res) => {
+    const bizId = String(req.params.id || "").trim();
+    const session = getSession(req, { isBusinessActive });
+    if (session.authenticated && (session.role === "admin" || session.businessId === bizId)) {
+      return res.redirect(`/b/${encodeURIComponent(bizId)}`);
+    }
+    res.sendFile(path.join(publicDir, "business-login.html"));
+  });
+
   app.get("/api/auth/status", (req, res) => {
-    res.json({ authenticated: isAuthenticated(req) });
+    const session = getSession(req, { isBusinessActive });
+    res.json({
+      authenticated: session.authenticated,
+      role: session.role,
+      businessId: session.businessId
+    });
   });
 
   app.post("/api/auth/login", (req, res) => {
@@ -100,9 +142,25 @@ function setupAuthRoutes(app, publicDir, { allowPublicCheckin = false } = {}) {
     if (!verifyPassword(password)) {
       return res.status(401).json({ ok: false, error: "Incorrect password — please try again." });
     }
-    const token = createSessionToken(getExpectedPassword());
+    const token = createSessionToken(getExpectedPassword(), "admin");
     setAuthCookie(req, res, token);
-    return res.json({ ok: true });
+    return res.json({ ok: true, role: "admin" });
+  });
+
+  app.post("/api/auth/business/:id/login", (req, res) => {
+    const bizId = String(req.params.id || "").trim();
+    const passcode = req.body?.passcode ?? req.body?.password;
+    if (verifyPassword(passcode)) {
+      const token = createSessionToken(getExpectedPassword(), "admin");
+      setAuthCookie(req, res, token);
+      return res.json({ ok: true, role: "admin", businessId: bizId });
+    }
+    if (typeof verifyBusinessPasscode === "function" && verifyBusinessPasscode(bizId, passcode)) {
+      const token = createSessionToken(getExpectedPassword(), `biz:${bizId}`);
+      setAuthCookie(req, res, token);
+      return res.json({ ok: true, role: `biz:${bizId}`, businessId: bizId });
+    }
+    return res.status(401).json({ ok: false, error: "Incorrect business passcode — please try again." });
   });
 
   app.post("/api/auth/logout", (_req, res) => {
@@ -110,37 +168,75 @@ function setupAuthRoutes(app, publicDir, { allowPublicCheckin = false } = {}) {
     res.json({ ok: true });
   });
 
-  // Protect dashboard pages, static files, and API routes
+  // Protect dashboard pages, static files, and API routes with strict tenant isolation
   app.use((req, res, next) => {
     const p = req.path;
     if (
       p === "/health" ||
       p === "/login" ||
       p === "/login.html" ||
-      p.startsWith("/api/auth/")
+      p.startsWith("/api/auth/") ||
+      /^\/b\/[^/]+\/login$/.test(p) ||
+      /^\/api\/businesses\/[^/]+\/public-info$/.test(p)
     ) {
       return next();
     }
-    if (allowPublicCheckin && (p === "/checkin" || p === "/checkin.html" || (p === "/api/visits" && req.method === "POST"))) {
+    if (
+      allowPublicCheckin &&
+      (p === "/checkin" ||
+        p === "/checkin.html" ||
+        (p === "/api/visits" && req.method === "POST") ||
+        /^\/b\/[^/]+\/checkin$/.test(p) ||
+        (/^\/api\/businesses\/[^/]+\/visits$/.test(p) && req.method === "POST"))
+    ) {
       return next();
     }
-    if (isAuthenticated(req)) {
+
+    const session = getSession(req, { isBusinessActive });
+    if (!session.authenticated) {
+      const bizPageMatch = p.match(/^\/b\/([^/]+)(?:\/|$)/);
+      if (bizPageMatch) {
+        return res.redirect(`/b/${encodeURIComponent(bizPageMatch[1])}/login`);
+      }
+      if (p.startsWith("/api/")) {
+        return res.status(401).json({ ok: false, error: "Authentication required" });
+      }
+      return res.redirect("/login");
+    }
+
+    if (session.role === "admin") {
       return next();
     }
+
+    // Tenant business owner can access ONLY their own /b/<id> and /api/businesses/<id>/*
+    const ownId = session.businessId;
+    const bizApiMatch = p.match(/^\/api\/businesses\/([^/]+)(?:\/|$)/);
+    if (bizApiMatch) {
+      if (bizApiMatch[1] === ownId) return next();
+      return res.status(403).json({ ok: false, error: "Access restricted to your own business" });
+    }
+
+    const bizPageMatch = p.match(/^\/b\/([^/]+)(?:\/|$)/);
+    if (bizPageMatch) {
+      if (bizPageMatch[1] === ownId) return next();
+      return res.redirect(`/b/${encodeURIComponent(ownId)}`);
+    }
+
     if (p.startsWith("/api/")) {
-      return res.status(401).json({ ok: false, error: "Authentication required" });
+      return res.status(403).json({ ok: false, error: "Admin access required" });
     }
-    return res.redirect("/login");
+    return res.redirect(`/b/${encodeURIComponent(ownId)}`);
   });
 }
 
 function refreshAuthCookie(req, res) {
-  const token = createSessionToken(getExpectedPassword());
+  const token = createSessionToken(getExpectedPassword(), "admin");
   setAuthCookie(req, res, token);
 }
 
 module.exports = {
   setupAuthRoutes,
   isAuthenticated,
+  getSession,
   refreshAuthCookie
 };
