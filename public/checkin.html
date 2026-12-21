@@ -86,9 +86,9 @@
 </head>
 <body>
   <main class="card">
-    <div class="tag">CHATKARA Restaurant</div>
-    <h1>Welcome!</h1>
-    <p>Check in to receive special offers and menu updates directly on WhatsApp.</p>
+    <div id="bizTag" class="tag">CHATKARA Restaurant</div>
+    <h1 id="bizWelcome">Welcome!</h1>
+    <p id="bizSub">Check in to receive special offers and updates directly on WhatsApp.</p>
     <form id="checkinForm">
       <label for="custName">Your Name</label>
       <input id="custName" type="text" placeholder="Enter your name" required />
@@ -99,11 +99,31 @@
     <div id="doneBox" class="done"></div>
   </main>
   <script>
+    const bizMatch = window.location.pathname.match(/^\/b\/([^/]+)\/checkin/);
+    const bizId = bizMatch ? decodeURIComponent(bizMatch[1]) : "";
+    const visitsApi = bizId ? `/api/businesses/${encodeURIComponent(bizId)}/visits` : "/api/visits";
+
+    if (bizId) {
+      fetch(`/api/businesses/${encodeURIComponent(bizId)}/public-info`)
+        .then((r) => r.json())
+        .then((data) => {
+          if (data.ok && data.business) {
+            document.title = `${data.business.name} — Customer Check-In`;
+            document.getElementById("bizTag").textContent = `${data.business.name} • ${data.business.businessType || "Check-In"}`;
+            document.getElementById("bizWelcome").textContent = `Welcome to ${data.business.name}!`;
+            if (data.business.location) {
+              document.getElementById("bizSub").textContent = `${data.business.location} — Check in for updates & offers on WhatsApp.`;
+            }
+          }
+        })
+        .catch(() => {});
+    }
+
     document.getElementById("checkinForm").addEventListener("submit", async (e) => {
       e.preventDefault();
       const name = document.getElementById("custName").value;
       const phone = document.getElementById("custPhone").value;
-      const res = await fetch("/api/visits", {
+      const res = await fetch(visitsApi, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ name, phone, source: "table-qr" })
