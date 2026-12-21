@@ -585,7 +585,8 @@ async function generateHumanReply({ phone, customerName, userMessage, preferredL
     return {
       reply: offerReply,
       engine: "active-offer",
-      sendMenuPdf: false
+      sendMenuPdf: false,
+      offerImages: Array.isArray(activeOffer.images) ? activeOffer.images.slice(0, 4) : []
     };
   }
   const systemPrompt = buildSystemPrompt(customerName, userMessage, history, activeLangPref);
