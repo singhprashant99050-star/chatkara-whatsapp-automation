@@ -224,6 +224,73 @@
       font-size: 13px;
       color: #e2e8f0;
     }
+    .offer-photo-drop {
+      margin-top: 6px;
+      padding: 12px;
+      border: 1px dashed var(--border);
+      border-radius: 8px;
+      background: var(--bg);
+    }
+    .offer-photo-grid {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 8px;
+      margin-top: 10px;
+    }
+    .offer-photo-slot {
+      position: relative;
+      aspect-ratio: 1 / 1;
+      border: 1px dashed var(--border);
+      border-radius: 8px;
+      background: var(--surface-2);
+      overflow: hidden;
+      display: grid;
+      place-items: center;
+      font-size: 11px;
+      color: var(--muted);
+    }
+    .offer-photo-slot img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: block;
+    }
+    .offer-photo-remove {
+      position: absolute;
+      top: 4px;
+      right: 4px;
+      width: 22px;
+      height: 22px;
+      padding: 0;
+      border-radius: 999px;
+      background: rgba(15, 23, 42, 0.85);
+      color: #fff;
+      font-size: 12px;
+      line-height: 1;
+      display: grid;
+      place-items: center;
+    }
+    .saved-offer-item {
+      margin-top: 10px;
+      padding: 10px;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      background: var(--bg);
+      font-size: 12px;
+    }
+    .saved-offer-thumbs {
+      display: flex;
+      gap: 6px;
+      margin-top: 6px;
+      flex-wrap: wrap;
+    }
+    .saved-offer-thumbs img {
+      width: 44px;
+      height: 44px;
+      object-fit: cover;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+    }
   </style>
 </head>
 <body>
@@ -309,12 +376,19 @@
           <textarea id="offerMsg" placeholder="Get 20% off all Biryani & Thali orders this weekend!" required></textarea>
           <label for="offerValid">Valid Until (Optional)</label>
           <input id="offerValid" type="text" placeholder="e.g. Until Sunday 11 PM" />
+          <label for="offerPhotosInput">Offer Photos (Optional — up to 4 photos)</label>
+          <div class="offer-photo-drop">
+            <input id="offerPhotosInput" type="file" accept="image/*" multiple />
+            <div id="offerPhotosCount" style="font-size:12px; color:var(--muted); margin-top:6px;">0 / 4 photos selected (sent along with offer message)</div>
+            <div id="offerPhotosPreview" class="offer-photo-grid"></div>
+          </div>
           <div class="row-actions">
             <button type="submit">Save &amp; Broadcast to All</button>
             <button type="button" class="outline" id="saveOfferOnlyBtn">Save Only</button>
           </div>
           <div class="msg" id="offerStatusMsg"></div>
         </form>
+        <div id="savedOffersList" style="margin-top:14px;"></div>
       </div>
 
       <div class="card">
@@ -448,11 +522,12 @@
     async function loadDashboard() {
       let nextPollMs = 5000;
       try {
-        const [statusRes, custRes, logsRes, qrRes] = await Promise.all([
+        const [statusRes, custRes, logsRes, qrRes, offersRes] = await Promise.all([
           api("/api/status"),
           api("/api/customers"),
           api("/api/logs"),
-          api("/api/checkin-qr")
+          api("/api/checkin-qr"),
+          api("/api/offers")
         ]);
 
         const wa = statusRes.whatsapp;
@@ -550,6 +625,8 @@
             (l) => `<tr><td>${esc(fmtDate(l.at))}</td><td><span class="badge">${esc(l.type)}</span></td><td>${esc(l.summary)}</td></tr>`
           )
           .join("");
+
+        renderSavedOffers(offersRes.offers || []);
       } catch (err) {
         console.error(err);
       } finally {
@@ -648,6 +725,154 @@
     });
     document.getElementById("sendReviewNowBtn").addEventListener("click", () => submitVisit(true));
 
+    let selectedOfferImages = [];
+
+    function renderOfferPhotoPreview() {
+      const grid = document.getElementById("offerPhotosPreview");
+      const countEl = document.getElementById("offerPhotosCount");
+      countEl.textContent = `${selectedOfferImages.length} / 4 photos selected (sent along with offer message)`;
+      const slots = [];
+      for (let i = 0; i < 4; i += 1) {
+        const img = selectedOfferImages[i];
+        if (img) {
+          slots.push(
+            `<div class="offer-photo-slot"><img src="${img.dataUrl}" alt="${esc(img.fileName)}" /><button type="button" class="offer-photo-remove" data-remove-idx="${i}" title="Remove">×</button></div>`
+          );
+        } else {
+          slots.push(`<div class="offer-photo-slot">Photo ${i + 1}</div>`);
+        }
+      }
+      grid.innerHTML = slots.join("");
+    }
+
+    function compressOfferImage(file) {
+      return new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onerror = () => reject(new Error("Could not read image"));
+        reader.onload = () => {
+          const img = new Image();
+          img.onerror = () => reject(new Error("Invalid image file"));
+          img.onload = () => {
+            const maxDim = 1080;
+            let { width, height } = img;
+            if (width > maxDim || height > maxDim) {
+              const scale = maxDim / Math.max(width, height);
+              width = Math.round(width * scale);
+              height = Math.round(height * scale);
+            }
+            const canvas = document.createElement("canvas");
+            canvas.width = width;
+            canvas.height = height;
+            const ctx = canvas.getContext("2d");
+            ctx.drawImage(img, 0, 0, width, height);
+            resolve({
+              dataUrl: canvas.toDataURL("image/jpeg", 0.82),
+              fileName: file.name || "offer.jpg"
+            });
+          };
+          img.src = reader.result;
+        };
+        reader.readAsDataURL(file);
+      });
+    }
+
+    document.getElementById("offerPhotosInput").addEventListener("change", async (e) => {
+      const files = Array.from(e.target.files || []).filter((f) => f.type.startsWith("image/"));
+      if (!files.length) return;
+      const msg = document.getElementById("offerStatusMsg");
+      msg.className = "msg";
+      const remaining = Math.max(0, 4 - selectedOfferImages.length);
+      if (remaining === 0) {
+        msg.className = "msg err";
+        msg.textContent = "Maximum 4 photos allowed per offer.";
+        e.target.value = "";
+        return;
+      }
+      for (const file of files.slice(0, remaining)) {
+        try {
+          const compressed = await compressOfferImage(file);
+          selectedOfferImages.push(compressed);
+        } catch (err) {
+          msg.className = "msg err";
+          msg.textContent = err.message;
+        }
+      }
+      if (files.length > remaining) {
+        msg.className = "msg err";
+        msg.textContent = "Only the first 4 photos were attached (max 4).";
+      }
+      e.target.value = "";
+      renderOfferPhotoPreview();
+    });
+
+    document.getElementById("offerPhotosPreview").addEventListener("click", (e) => {
+      const btn = e.target.closest("[data-remove-idx]");
+      if (!btn) return;
+      const idx = Number(btn.dataset.removeIdx);
+      selectedOfferImages.splice(idx, 1);
+      renderOfferPhotoPreview();
+    });
+
+    function renderSavedOffers(offers) {
+      const box = document.getElementById("savedOffersList");
+      if (!box) return;
+      if (!offers.length) {
+        box.innerHTML = `<div style="font-size:12px; color:var(--muted);">No saved offers yet.</div>`;
+        return;
+      }
+      box.innerHTML = offers
+        .map((o) => {
+          const thumbs = (o.images || [])
+            .slice(0, 4)
+            .map((im) => `<img src="${im.dataUrl}" alt="${esc(im.fileName || "Offer photo")}" />`)
+            .join("");
+          return `
+            <div class="saved-offer-item">
+              <div style="display:flex; justify-content:space-between; gap:8px; align-items:center;">
+                <strong>${esc(o.title)}</strong>
+                <span class="badge ${o.active ? "green" : ""}">${o.active ? "Active" : "Paused"} · ${(o.images || []).length} photo(s)</span>
+              </div>
+              <div style="color:var(--muted); margin-top:4px; white-space:pre-wrap;">${esc(o.message)}</div>
+              ${thumbs ? `<div class="saved-offer-thumbs">${thumbs}</div>` : ""}
+              <div class="row-actions" style="margin-top:8px;">
+                <button type="button" class="secondary" style="padding:5px 10px; font-size:11px;" onclick="broadcastSavedOffer('${esc(o.id)}')">Broadcast</button>
+                <button type="button" class="outline" style="padding:5px 10px; font-size:11px;" onclick="toggleSavedOffer('${esc(o.id)}', ${!o.active})">${o.active ? "Pause" : "Activate"}</button>
+                <button type="button" class="outline" style="padding:5px 10px; font-size:11px; color:#fca5a5;" onclick="deleteSavedOffer('${esc(o.id)}')">Delete</button>
+              </div>
+            </div>
+          `;
+        })
+        .join("");
+    }
+
+    async function broadcastSavedOffer(id) {
+      const msg = document.getElementById("offerStatusMsg");
+      try {
+        const res = await api(`/api/offers/${encodeURIComponent(id)}/broadcast`, { method: "POST" });
+        msg.className = "msg ok";
+        msg.textContent = `Broadcast queued for ${res.queued || 0} customer(s)!`;
+        loadDashboard();
+      } catch (err) {
+        msg.className = "msg err";
+        msg.textContent = err.message;
+      }
+    }
+
+    async function toggleSavedOffer(id, active) {
+      await api(`/api/offers/${encodeURIComponent(id)}`, {
+        method: "PATCH",
+        body: JSON.stringify({ active })
+      });
+      loadDashboard();
+    }
+
+    async function deleteSavedOffer(id) {
+      await api(`/api/offers/${encodeURIComponent(id)}`, { method: "DELETE" });
+      loadDashboard();
+    }
+
+    renderOfferPhotoPreview();
+
     async function submitOffer(sendNow) {
       const msg = document.getElementById("offerStatusMsg");
       msg.className = "msg";
@@ -658,14 +883,17 @@
             title: document.getElementById("offerTitle").value,
             message: document.getElementById("offerMsg").value,
             validUntil: document.getElementById("offerValid").value,
+            images: selectedOfferImages,
             sendNow
           })
         });
         msg.className = "msg ok";
         msg.textContent = sendNow
-          ? `Offer saved & queued for ${res.broadcast?.queued || 0} customer(s)!`
-          : "Offer saved.";
+          ? `Offer saved (${selectedOfferImages.length} photo(s)) & queued for ${res.broadcast?.queued || 0} customer(s)!`
+          : `Offer saved (${selectedOfferImages.length} photo(s)).`;
         document.getElementById("offerForm").reset();
+        selectedOfferImages = [];
+        renderOfferPhotoPreview();
         loadDashboard();
       } catch (err) {
         msg.className = "msg err";
