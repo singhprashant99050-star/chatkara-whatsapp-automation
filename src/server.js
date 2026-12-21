@@ -11,6 +11,7 @@ const {
   listOffers,
   createOffer,
   updateOffer,
+  deleteOffer,
   listLogs,
   addLog
 } = require("./store");
@@ -27,7 +28,7 @@ const {
 } = require("./scheduler");
 
 const app = express();
-app.use(express.json({ limit: "6mb" }));
+app.use(express.json({ limit: "25mb" }));
 const publicDir = path.join(__dirname, "..", "public");
 setupAuthRoutes(app, publicDir, { allowPublicCheckin: true });
 app.use(
@@ -159,12 +160,12 @@ app.get("/api/offers", (_req, res) => {
 
 app.post("/api/offers", (req, res) => {
   try {
-    const { title, message, validUntil, sendNow } = req.body || {};
+    const { title, message, validUntil, images, sendNow } = req.body || {};
     if (!title || !message) {
       return res.status(400).json({ ok: false, error: "Title and message are required." });
     }
-    const offer = createOffer({ title, message, validUntil });
-    addLog("offer", `Created offer "${offer.title}"`);
+    const offer = createOffer({ title, message, validUntil, images });
+    addLog("offer", `Created offer "${offer.title}" (${offer.images?.length || 0} photo(s))`);
 
     let broadcast = null;
     if (sendNow) {
@@ -190,6 +191,13 @@ app.patch("/api/offers/:id", (req, res) => {
   const updated = updateOffer(req.params.id, req.body || {});
   if (!updated) return res.status(404).json({ ok: false, error: "Offer not found" });
   res.json({ ok: true, offer: updated });
+});
+
+app.delete("/api/offers/:id", (req, res) => {
+  const removed = deleteOffer(req.params.id);
+  if (!removed) return res.status(404).json({ ok: false, error: "Offer not found" });
+  addLog("offer", `Deleted offer ${req.params.id}`);
+  res.json({ ok: true });
 });
 
 app.get("/api/reminders/month-end/preview", (_req, res) => {
