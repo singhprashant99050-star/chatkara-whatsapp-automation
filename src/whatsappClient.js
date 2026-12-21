@@ -16,6 +16,9 @@ const {
 const {
   generateHumanReply,
   buildIncomingWelcomeMessage,
+  buildLanguagePromptMessage,
+  buildLanguageAckMessage,
+  parseLanguageChoice,
   isGreetingOnly
 } = require("./aiResponder");
 const cloudStore = require("./cloudStore");
@@ -608,22 +611,28 @@ class WhatsAppService {
       updateCustomerFields(phone, {
         welcomeSentAt: sentAt,
         welcomeVersion: WELCOME_VERSION,
+        awaitingLanguageSelection: true,
         offerVersionSent: null
       });
       if (latestCustomer) {
         latestCustomer.welcomeSentAt = sentAt;
         latestCustomer.welcomeVersion = WELCOME_VERSION;
+        latestCustomer.awaitingLanguageSelection = true;
         latestCustomer.offerVersionSent = null;
       }
       const welcomeText = buildIncomingWelcomeMessage(latestCustomer?.name, userMessage);
       await this.sendDirect(chatId, welcomeText);
       appendConversation(phone, "assistant", welcomeText);
 
-      if (isGreetingOnly(userMessage)) {
-        return { reply: welcomeText, engine: "welcome-greeting" };
-      }
-      await wait(350);
-    } else if (
+      await wait(300);
+      const langPrompt = buildLanguagePromptMessage();
+      await this.sendDirect(chatId, langPrompt);
+      appendConversation(phone, "assistant", langPrompt);
+
+      return { reply: welcomeText, engine: "welcome+language-prompt" };
+    }
+
+    if (
       isGreetingOnly(userMessage) &&
       latestCustomer?.welcomeSentAt &&
       Date.now() - new Date(latestCustomer.welcomeSentAt).getTime() < 20000
@@ -631,22 +640,35 @@ class WhatsAppService {
       return { reply: "", engine: "duplicate-greeting-skip" };
     }
 
-    const activeOffer = getActiveOffer();
-    const isDirectOfferAsk = /\b(offer|offers|discount|deal|deals|specials?)\b|ऑफर|छूट/i.test(userMessage);
-    if (activeOffer && !isDirectOfferAsk && latestCustomer?.offerVersionSent !== activeOffer.id) {
-      updateCustomerFields(phone, { offerVersionSent: activeOffer.id });
-      if (latestCustomer) latestCustomer.offerVersionSent = activeOffer.id;
-      const validLine = activeOffer.validUntil ? `\n⏳ *Valid:* ${activeOffer.validUntil}` : "";
-      const offerMsg = `🎁 *${activeOffer.title}*\n\n${activeOffer.message}${validLine}`;
-      await this.sendDirect(chatId, offerMsg);
-      appendConversation(phone, "assistant", offerMsg);
-      await wait(350);
+    const chosenLang = parseLanguageChoice(
+      userMessage,
+      Boolean(latestCustomer?.awaitingLanguageSelection)
+    );
+    if (chosenLang) {
+      updateCustomerFields(phone, {
+        preferredLanguage: chosenLang,
+        awaitingLanguageSelection: false
+      });
+      if (latestCustomer) {
+        latestCustomer.preferredLanguage = chosenLang;
+        latestCustomer.awaitingLanguageSelection = false;
+      }
+      const ackMsg = buildLanguageAckMessage(chosenLang, getSettings().restaurantName);
+      await this.sendDirect(chatId, ackMsg);
+      appendConversation(phone, "assistant", ackMsg);
+      return { reply: ackMsg, engine: `language-${chosenLang}` };
+    }
+
+    if (latestCustomer?.awaitingLanguageSelection) {
+      updateCustomerFields(phone, { awaitingLanguageSelection: false });
+      latestCustomer.awaitingLanguageSelection = false;
     }
 
     const { reply, engine, sendMenuPdf, pdfPath } = await generateHumanReply({
       phone,
       customerName: latestCustomer?.name,
-      userMessage
+      userMessage,
+      preferredLanguage: latestCustomer?.preferredLanguage || ""
     });
 
     if (sendMenuPdf && pdfPath) {
@@ -797,6 +819,7 @@ class WhatsAppService {
       return;
     }
     this.processingQueue = true;
+
     try {
       while (this.queue.length > 0 && this.status === "ready") {
         const job = this.queue.shift();
