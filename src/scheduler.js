@@ -93,12 +93,14 @@ function broadcastOfferToAll(offerId) {
     (c) => !c.optedOut && c.lastOfferIdSent !== offer.id
   );
 
+  const offerImages = Array.isArray(offer.images) ? offer.images.slice(0, 4) : [];
   let queued = 0;
   for (const customer of customers) {
     const text = renderOfferMessage(customer, offer);
     whatsapp.enqueueMessage({
       phone: customer.phone,
       text,
+      images: offerImages,
       reason: `Offer (${offer.title})`,
       onSent: () => {
         updateCustomerFields(customer.phone, { lastOfferIdSent: offer.id });
