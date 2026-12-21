@@ -3,24 +3,9 @@ const path = require("path");
 const pino = require("pino");
 const QRCode = require("qrcode");
 const qrcodeTerminal = require("qrcode-terminal");
-const { getSettings } = require("./config");
-const {
-  normalizePhone,
-  findCustomer,
-  upsertCustomer,
-  updateCustomerFields,
-  appendConversation,
-  getActiveOffer,
-  addLog
-} = require("./store");
-const {
-  generateHumanReply,
-  buildIncomingWelcomeMessage,
-  buildLanguagePromptMessage,
-  buildLanguageAckMessage,
-  parseLanguageChoice,
-  isGreetingOnly
-} = require("./aiResponder");
+const defaultConfig = require("./config");
+const defaultStore = require("./store");
+const defaultAiResponder = require("./aiResponder");
 const cloudStore = require("./cloudStore");
 const {
   indexContactRecord,
@@ -48,12 +33,12 @@ function wait(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-function normalizeJid(raw) {
+function normalizeJid(raw, normalizeFn = defaultStore.normalizePhone) {
   const val = String(raw || "").trim();
   if (!val) return "";
   if (val.endsWith("@c.us")) return val.replace(/@c\.us$/, "@s.whatsapp.net");
   if (val.includes("@")) return val;
-  const digits = normalizePhone(val);
+  const digits = normalizeFn(val);
   return digits ? `${digits}@s.whatsapp.net` : "";
 }
 
@@ -94,7 +79,16 @@ function removeDirSafe(dirPath) {
 }
 
 class WhatsAppService {
-  constructor() {
+  constructor(options = {}) {
+    this.authId = options.authId || "main";
+    this.authDir = options.authDir || MAIN_AUTH_DIR;
+    this.dataDir = options.dataDir || defaultConfig.DATA_DIR;
+    this.cloudNamespace = options.cloudNamespace || "";
+    this.contactsFile = options.contactsFile || MAIN_CONTACTS_FILE;
+    this.getSettings = options.getSettings || defaultConfig.getSettings;
+    this.store = options.store || defaultStore;
+    this.aiResponder = options.aiResponder || defaultAiResponder;
+
     this.client = null;
     this.connecting = false;
     this.stopping = false;
@@ -151,7 +145,7 @@ class WhatsAppService {
   }
 
   loadSavedContacts() {
-    loadContactsMapFromDisk(MAIN_CONTACTS_FILE, this.savedContacts);
+    loadContactsMapFromDisk(this.contactsFile, this.savedContacts, this.dataDir);
   }
 
   schedulePersistContacts() {
@@ -159,7 +153,7 @@ class WhatsAppService {
     this.contactsPersistTimer = setTimeout(() => {
       this.contactsPersistTimer = null;
       try {
-        persistContactsMap(MAIN_CONTACTS_FILE, this.savedContacts);
+        persistContactsMap(this.contactsFile, this.savedContacts, this.dataDir, this.cloudNamespace);
       } catch {
         // ignore write errors
       }
@@ -185,7 +179,7 @@ class WhatsAppService {
     const rawJidDigits = String(remoteJid || "").replace(/@.*/, "");
     const altDigits = String(msg?.key?.remoteJidAlt || "").replace(/@.*/, "");
     const lidDigits = String(lidPhone || "").replace(/@.*/, "");
-    const normPhone = normalizePhone(phone);
+    const normPhone = this.store.normalizePhone(phone);
     const candidates = [
       remoteJid,
       msg?.key?.remoteJidAlt,
@@ -201,7 +195,7 @@ class WhatsAppService {
       const hit = this.savedContacts.get(String(key));
       if (hit) return { name: hit, isSaved: true };
     }
-    const existing = findCustomer(phone);
+    const existing = this.store.findCustomer(phone);
     if (existing?.name && existing.name !== "Guest" && existing.name !== "Friend") {
       return { name: existing.name, isSaved: Boolean(existing.isSavedName) };
     }
@@ -246,7 +240,7 @@ class WhatsAppService {
       this.lastError = msg;
       this.client = null;
       console.error("[WhatsApp init error]", msg);
-      addLog("error", "WhatsApp initialization failed", { error: msg });
+      this.store.addLog("error", "WhatsApp initialization failed", { error: msg });
     });
   }
 
@@ -261,8 +255,8 @@ class WhatsAppService {
     } = baileys;
 
     const { state, saveCreds } = await cloudStore.useCloudOrFileAuthState(
-      MAIN_AUTH_DIR,
-      "main",
+      this.authDir,
+      this.authId,
       baileys
     );
     const { version } = await fetchLatestBaileysVersion().catch(() => ({
@@ -328,7 +322,7 @@ class WhatsAppService {
         }
         console.log("\n[WhatsApp] Scan this QR code in WhatsApp -> Linked Devices:");
         qrcodeTerminal.generate(update.qr, { small: true });
-        addLog("whatsapp", "New QR code generated — waiting for scan");
+        this.store.addLog("whatsapp", "New QR code generated — waiting for scan");
       }
 
       if (update.connection === "open") {
@@ -340,7 +334,7 @@ class WhatsAppService {
         this.retryCount = 0;
         this.connectedPhone = String(sock.user?.id || "").split(":")[0].split("@")[0] || "Connected";
         console.log(`[WhatsApp] Ready! Connected as ${this.connectedPhone}`);
-        addLog("whatsapp", `WhatsApp connected (${this.connectedPhone})`);
+        this.store.addLog("whatsapp", `WhatsApp connected (${this.connectedPhone})`);
         this.processQueue();
       }
 
@@ -356,9 +350,9 @@ class WhatsAppService {
           this.qrText = null;
           this.pairingCode = null;
           this.lastError = "WhatsApp logged out — scan QR again";
-          addLog("whatsapp", "WhatsApp disconnected: LOGOUT");
-          removeDirSafe(MAIN_AUTH_DIR);
-          await cloudStore.clearCloudAuth("main");
+          this.store.addLog("whatsapp", "WhatsApp disconnected: LOGOUT");
+          removeDirSafe(this.authDir);
+          await cloudStore.clearCloudAuth(this.authId);
           return;
         }
 
@@ -374,7 +368,7 @@ class WhatsAppService {
         } else {
           this.status = "error";
           this.lastError = errMsg;
-          addLog("error", "WhatsApp connection closed", { error: errMsg });
+          this.store.addLog("error", "WhatsApp connection closed", { error: errMsg });
         }
       }
     });
@@ -387,7 +381,7 @@ class WhatsAppService {
           await this.handleIncomingMessage(msg);
         } catch (err) {
           console.error("[WhatsApp incoming error]", err.message);
-          addLog("error", "Failed to handle incoming WhatsApp message", { error: err.message });
+          this.store.addLog("error", "Failed to handle incoming WhatsApp message", { error: err.message });
         }
       }
     });
@@ -427,10 +421,12 @@ class WhatsAppService {
       this.retryCount = 0;
 
       if (clearSession) {
-        removeDirSafe(MAIN_AUTH_DIR);
-        removeDirSafe(path.join(AUTH_DATA_PATH, "session"));
-        await cloudStore.clearCloudAuth("main");
-        addLog("whatsapp", "Cleared saved WhatsApp session");
+        removeDirSafe(this.authDir);
+        if (this.authId === "main") {
+          removeDirSafe(path.join(AUTH_DATA_PATH, "session"));
+        }
+        await cloudStore.clearCloudAuth(this.authId);
+        this.store.addLog("whatsapp", "Cleared saved WhatsApp session");
       }
 
       await wait(400);
@@ -440,8 +436,38 @@ class WhatsAppService {
     }
   }
 
+  async stop({ clearSession = false } = {}) {
+    this.stopping = true;
+    this.connecting = false;
+    if (this.reconnectTimer) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
+    const oldSock = this.client;
+    this.client = null;
+    if (oldSock) {
+      if (clearSession) {
+        await Promise.race([oldSock.logout(), wait(2000)]).catch(() => {});
+      }
+      try {
+        oldSock.end(undefined);
+      } catch {
+        // ignore
+      }
+    }
+    this.status = "stopped";
+    this.qrText = null;
+    this.qrDataUrl = null;
+    this.pairingCode = null;
+    this.connectedPhone = null;
+    if (clearSession) {
+      removeDirSafe(this.authDir);
+      await cloudStore.clearCloudAuth(this.authId);
+    }
+  }
+
   async requestPairingCode(rawPhone) {
-    const phone = normalizePhone(rawPhone);
+    const phone = this.store.normalizePhone(rawPhone);
     if (!phone || phone.length < 10) {
       throw new Error("Please enter a valid 10-digit WhatsApp number.");
     }
@@ -454,7 +480,7 @@ class WhatsAppService {
     const code = await this.client.requestPairingCode(phone);
     const formatted = code && code.length === 8 ? `${code.slice(0, 4)}-${code.slice(4)}` : code;
     this.pairingCode = formatted;
-    addLog("whatsapp", `Pairing code generated: ${formatted}`);
+    this.store.addLog("whatsapp", `Pairing code generated: ${formatted}`);
     return formatted;
   }
 
@@ -480,9 +506,9 @@ class WhatsAppService {
         return;
       }
       const rawOwnerTarget = String(msg.key?.remoteJidAlt || remoteJid).replace(/@.*/, "");
-      const ownerTargetPhone = normalizePhone(rawOwnerTarget);
+      const ownerTargetPhone = this.store.normalizePhone(rawOwnerTarget);
       if (ownerTargetPhone) {
-        updateCustomerFields(ownerTargetPhone, { lastOwnerReplyAt: new Date().toISOString() });
+        this.store.updateCustomerFields(ownerTargetPhone, { lastOwnerReplyAt: new Date().toISOString() });
       }
       return;
     }
@@ -495,55 +521,57 @@ class WhatsAppService {
       ? await resolveLidPhone(this.client, remoteJid)
       : "";
     const rawNumber = String(msg.key?.remoteJidAlt || lidPhone || remoteJid).replace(/@.*/, "");
-    const phone = normalizePhone(rawNumber) || rawNumber;
+    const phone = this.store.normalizePhone(rawNumber) || rawNumber;
     const resolved = this.resolveContactName(msg, phone, remoteJid, lidPhone);
     const displayName = resolved.name;
+    const settings = this.getSettings();
+    const bizName = settings.restaurantName || "Business";
 
     if (!body) {
       if (hasAnyMedia(msg.message)) {
         const mediaReply =
-          getSettings().botMode === "personal"
+          settings.botMode === "personal"
             ? "Got it! Please drop a text message so I can reply properly 😊"
-            : "Thanks for reaching out to *CHATKARA*! 😊 Please send a text message (such as a dish name, offer inquiry, or table booking) so I can help right away.";
+            : `Thanks for reaching out to *${bizName}*! 😊 Please send a text message so I can help right away.`;
         await this.sendDirect(remoteJid, mediaReply);
-        addLog("chat", `Replied to media-only message from ${displayName} (${phone})`);
+        this.store.addLog("chat", `Replied to media-only message from ${displayName} (${phone})`);
       }
       return;
     }
 
     if (/^(stop|unsubscribe|band karo|opt\s*out)$/i.test(body)) {
-      upsertCustomer({ phone, chatId: remoteJid, name: displayName, source: "whatsapp", optedOut: true });
+      this.store.upsertCustomer({ phone, chatId: remoteJid, name: displayName, source: "whatsapp", optedOut: true });
       await this.sendDirect(
         remoteJid,
         "Got it! You've been unsubscribed from automated offers and reminders. Reply 'START' anytime if you'd like to rejoin. 🙏"
       );
-      addLog("optout", `Customer ${phone} opted out`);
+      this.store.addLog("optout", `Customer ${phone} opted out`);
       return;
     }
 
     if (/^(start|subscribe)$/i.test(body)) {
-      upsertCustomer({ phone, chatId: remoteJid, name: displayName, source: "whatsapp", optedOut: false });
+      this.store.upsertCustomer({ phone, chatId: remoteJid, name: displayName, source: "whatsapp", optedOut: false });
       await this.sendDirect(
         remoteJid,
-        "Welcome back to *CHATKARA*! 😊 You'll now receive our latest offers and updates."
+        `Welcome back to *${bizName}*! 😊 You'll now receive our latest offers and updates.`
       );
       return;
     }
 
     await this.withPhoneLock(phone, async () => {
-      let customer = upsertCustomer({
+      let customer = this.store.upsertCustomer({
         phone,
         chatId: remoteJid,
         name: displayName,
         source: "whatsapp"
       });
       if (resolved.isSaved && customer.name !== displayName) {
-        customer = updateCustomerFields(phone, { name: displayName }) || customer;
+        customer = this.store.updateCustomerFields(phone, { name: displayName }) || customer;
       }
-      appendConversation(phone, "user", body);
+      this.store.appendConversation(phone, "user", body);
 
-      const settings = getSettings();
-      if (!settings.autoReplyEnabled) {
+      const latestSettings = this.getSettings();
+      if (!latestSettings.autoReplyEnabled) {
         this.recentUnreplied.set(phone, {
           chatId: remoteJid,
           msgId,
@@ -559,8 +587,8 @@ class WhatsAppService {
       if (customer.lastOwnerReplyAt) {
         const elapsedMins =
           (Date.now() - new Date(customer.lastOwnerReplyAt).getTime()) / (60 * 1000);
-        if (elapsedMins < settings.ownerTakeoverCooldownMinutes) {
-          addLog("chat", `Skipped auto-reply for ${customer.name} (${phone}): owner replied recently`);
+        if (elapsedMins < latestSettings.ownerTakeoverCooldownMinutes) {
+          this.store.addLog("chat", `Skipped auto-reply for ${customer.name} (${phone}): owner replied recently`);
           return;
         }
       }
@@ -583,7 +611,7 @@ class WhatsAppService {
         clearTypingPresence(this.client, typingJids);
 
         this.recentUnreplied.delete(phone);
-        addLog("chat", `Auto-replied to ${customer.name} (${phone}) via ${engine}`);
+        this.store.addLog("chat", `Auto-replied to ${customer.name} (${phone}) via ${engine}`);
       } catch (err) {
         clearTypingPresence(this.client, typingJids);
         this.recentUnreplied.set(phone, {
@@ -602,13 +630,13 @@ class WhatsAppService {
 
   async deliverAutoReply({ chatId, customer, phone, userMessage }) {
     const WELCOME_VERSION = 5;
-    const latestCustomer = findCustomer(phone) || customer;
+    const latestCustomer = this.store.findCustomer(phone) || customer;
     const needsWelcome =
       !latestCustomer?.welcomeSentAt ||
       Number(latestCustomer?.welcomeVersion || 0) < WELCOME_VERSION;
     if (needsWelcome) {
       const sentAt = new Date().toISOString();
-      updateCustomerFields(phone, {
+      this.store.updateCustomerFields(phone, {
         welcomeSentAt: sentAt,
         welcomeVersion: WELCOME_VERSION,
         awaitingLanguageSelection: true,
@@ -620,32 +648,32 @@ class WhatsAppService {
         latestCustomer.awaitingLanguageSelection = true;
         latestCustomer.offerVersionSent = null;
       }
-      const welcomeText = buildIncomingWelcomeMessage(latestCustomer?.name, userMessage);
+      const welcomeText = this.aiResponder.buildIncomingWelcomeMessage(latestCustomer?.name, userMessage);
       await this.sendDirect(chatId, welcomeText);
-      appendConversation(phone, "assistant", welcomeText);
+      this.store.appendConversation(phone, "assistant", welcomeText);
 
       await wait(300);
-      const langPrompt = buildLanguagePromptMessage();
+      const langPrompt = this.aiResponder.buildLanguagePromptMessage();
       await this.sendDirect(chatId, langPrompt);
-      appendConversation(phone, "assistant", langPrompt);
+      this.store.appendConversation(phone, "assistant", langPrompt);
 
       return { reply: welcomeText, engine: "welcome+language-prompt" };
     }
 
     if (
-      isGreetingOnly(userMessage) &&
+      this.aiResponder.isGreetingOnly(userMessage) &&
       latestCustomer?.welcomeSentAt &&
       Date.now() - new Date(latestCustomer.welcomeSentAt).getTime() < 20000
     ) {
       return { reply: "", engine: "duplicate-greeting-skip" };
     }
 
-    const chosenLang = parseLanguageChoice(
+    const chosenLang = this.aiResponder.parseLanguageChoice(
       userMessage,
       Boolean(latestCustomer?.awaitingLanguageSelection)
     );
     if (chosenLang) {
-      updateCustomerFields(phone, {
+      this.store.updateCustomerFields(phone, {
         preferredLanguage: chosenLang,
         awaitingLanguageSelection: false
       });
@@ -653,35 +681,36 @@ class WhatsAppService {
         latestCustomer.preferredLanguage = chosenLang;
         latestCustomer.awaitingLanguageSelection = false;
       }
-      const ackMsg = buildLanguageAckMessage(chosenLang, getSettings().restaurantName);
+      const ackMsg = this.aiResponder.buildLanguageAckMessage(chosenLang, this.getSettings().restaurantName);
       await this.sendDirect(chatId, ackMsg);
-      appendConversation(phone, "assistant", ackMsg);
+      this.store.appendConversation(phone, "assistant", ackMsg);
       return { reply: ackMsg, engine: `language-${chosenLang}` };
     }
 
     if (latestCustomer?.awaitingLanguageSelection) {
-      updateCustomerFields(phone, { awaitingLanguageSelection: false });
+      this.store.updateCustomerFields(phone, { awaitingLanguageSelection: false });
       latestCustomer.awaitingLanguageSelection = false;
     }
 
-    const { reply, engine, sendMenuPdf, pdfPath, offerImages } = await generateHumanReply({
+    const { reply, engine, sendMenuPdf, pdfPath, offerImages } = await this.aiResponder.generateHumanReply({
       phone,
       customerName: latestCustomer?.name,
       userMessage,
       preferredLanguage: latestCustomer?.preferredLanguage || ""
     });
 
+    const menuFileName = `${String(this.getSettings().restaurantName || "Menu").replace(/[^a-z0-9]+/gi, "_")}_Menu.pdf`;
     if (sendMenuPdf && pdfPath) {
       await this.sendDocument(chatId, pdfPath, {
         caption: reply,
-        fileName: "Chatkara_Menu.pdf"
+        fileName: menuFileName
       });
     } else if (Array.isArray(offerImages) && offerImages.length > 0) {
       await this.sendOfferWithPhotos(chatId, reply, offerImages);
     } else {
       await this.sendDirect(chatId, reply);
     }
-    appendConversation(phone, "assistant", reply);
+    this.store.appendConversation(phone, "assistant", reply);
     return { reply, engine: needsWelcome ? `welcome+${engine}` : engine };
   }
 
@@ -696,7 +725,7 @@ class WhatsAppService {
   }
 
   async replyUnreadChats(maxAgeMinutes = 120) {
-    const settings = getSettings();
+    const settings = this.getSettings();
     if (!settings.autoReplyEnabled || this.status !== "ready") return [];
 
     const unread = await this.getRecentUnreadChats(maxAgeMinutes);
@@ -709,7 +738,7 @@ class WhatsAppService {
 
       await this.withPhoneLock(item.phone, async () => {
         if (!this.recentUnreplied.has(item.phone)) return;
-        const customer = findCustomer(item.phone);
+        const customer = this.store.findCustomer(item.phone);
         if (customer?.optedOut) return;
 
         const { reply, engine } = await this.deliverAutoReply({
@@ -720,7 +749,7 @@ class WhatsAppService {
         });
         this.rememberMessageId(item.msgId);
         this.recentUnreplied.delete(item.phone);
-        addLog("chat", `Auto-replied (catchup) to ${item.name} (${item.phone}) via ${engine}`);
+        this.store.addLog("chat", `Auto-replied (catchup) to ${item.name} (${item.phone}) via ${engine}`);
         replied.push({ phone: item.phone, chatId: item.chatId, userMessage: item.lastMessage, reply });
       });
     }
@@ -731,28 +760,28 @@ class WhatsAppService {
     if (!this.client || this.status !== "ready") {
       throw new Error("WhatsApp is not connected yet");
     }
-    const phone = normalizePhone(rawPhone);
-    const customer = findCustomer(phone);
+    const phone = this.store.normalizePhone(rawPhone);
+    const customer = this.store.findCustomer(phone);
     if (!customer) throw new Error("Customer not found");
 
-    const { getConversation } = require("./store");
-    const history = getConversation(phone, 10);
+    const history = this.store.getConversation(phone, 10);
     const lastMsg = [...history].reverse().find((m) => m.role === "user");
     if (!lastMsg) throw new Error("No customer message found to reply to");
 
-    const targetChatId = normalizeJid(customer.chatId || phone);
-    updateCustomerFields(phone, { lastOwnerReplyAt: null, chatId: targetChatId });
+    const targetChatId = normalizeJid(customer.chatId || phone, this.store.normalizePhone);
+    this.store.updateCustomerFields(phone, { lastOwnerReplyAt: null, chatId: targetChatId });
 
-    const { reply, engine, sendMenuPdf, pdfPath, offerImages } = await generateHumanReply({
+    const { reply, engine, sendMenuPdf, pdfPath, offerImages } = await this.aiResponder.generateHumanReply({
       phone,
       customerName: customer.name,
       userMessage: lastMsg.text,
       preferredLanguage: customer.preferredLanguage || ""
     });
+    const menuFileName = `${String(this.getSettings().restaurantName || "Menu").replace(/[^a-z0-9]+/gi, "_")}_Menu.pdf`;
     if (sendMenuPdf && pdfPath) {
       await this.sendDocument(targetChatId, pdfPath, {
         caption: reply,
-        fileName: "Chatkara_Menu.pdf"
+        fileName: menuFileName
       });
     } else if (Array.isArray(offerImages) && offerImages.length > 0) {
       await this.sendOfferWithPhotos(targetChatId, reply, offerImages);
@@ -760,8 +789,8 @@ class WhatsAppService {
       await this.sendDirect(targetChatId, reply);
     }
     this.recentUnreplied.delete(phone);
-    appendConversation(phone, "assistant", reply);
-    addLog("chat", `Replied to pending message from ${customer.name} (${phone}) via ${engine}`);
+    this.store.appendConversation(phone, "assistant", reply);
+    this.store.addLog("chat", `Replied to pending message from ${customer.name} (${phone}) via ${engine}`);
     return { phone, chatId: targetChatId, reply, engine };
   }
 
@@ -773,7 +802,7 @@ class WhatsAppService {
     if (!this.client || this.status !== "ready") {
       throw new Error("WhatsApp is not connected yet");
     }
-    const targetJid = normalizeJid(chatId);
+    const targetJid = normalizeJid(chatId, this.store.normalizePhone);
     const sendKey = `${targetJid}::${text}`;
     this.pendingBotSends.add(sendKey);
     try {
@@ -783,11 +812,11 @@ class WhatsAppService {
     }
   }
 
-  async sendDocument(chatId, filePath, { caption = "", fileName = "Chatkara_Menu.pdf", mimetype = "application/pdf" } = {}) {
+  async sendDocument(chatId, filePath, { caption = "", fileName = "Menu.pdf", mimetype = "application/pdf" } = {}) {
     if (!this.client || this.status !== "ready") {
       throw new Error("WhatsApp is not connected yet");
     }
-    const targetJid = normalizeJid(chatId);
+    const targetJid = normalizeJid(chatId, this.store.normalizePhone);
     const sendKey = `${targetJid}::${caption || fileName}`;
     this.pendingBotSends.add(sendKey);
     try {
@@ -819,7 +848,7 @@ class WhatsAppService {
       return this.sendDirect(chatId, captionText);
     }
 
-    const targetJid = normalizeJid(chatId);
+    const targetJid = normalizeJid(chatId, this.store.normalizePhone);
     const sendKey = `${targetJid}::${captionText}`;
     this.pendingBotSends.add(sendKey);
     try {
@@ -837,11 +866,11 @@ class WhatsAppService {
   }
 
   enqueueMessage({ phone, chatId: explicitChatId, text, images = [], reason = "automation", onSent, onError }) {
-    const customer = findCustomer(phone);
-    const targetJid = normalizeJid(explicitChatId || customer?.chatId || phone);
+    const customer = this.store.findCustomer(phone);
+    const targetJid = normalizeJid(explicitChatId || customer?.chatId || phone, this.store.normalizePhone);
     if (!targetJid || !text) return false;
     this.queue.push({
-      phone: normalizePhone(phone),
+      phone: this.store.normalizePhone(phone),
       chatId: targetJid,
       text,
       images: Array.isArray(images) ? images.slice(0, 4) : [],
@@ -863,7 +892,7 @@ class WhatsAppService {
       while (this.queue.length > 0 && this.status === "ready") {
         const job = this.queue.shift();
         try {
-          const customer = findCustomer(job.phone);
+          const customer = this.store.findCustomer(job.phone);
           if (customer?.optedOut) {
             if (typeof job.onError === "function") await job.onError(new Error("Opted out"));
             continue;
@@ -877,19 +906,19 @@ class WhatsAppService {
           if (typeof job.onSent === "function") {
             await job.onSent();
           }
-          addLog("sent", `${job.reason} sent to ${job.phone}`);
+          this.store.addLog("sent", `${job.reason} sent to ${job.phone}`);
         } catch (err) {
           if (typeof job.onError === "function") {
             await job.onError(err);
           }
           console.error(`[Queue send failed: ${job.phone}]`, err.message);
-          addLog("error", `Failed sending ${job.reason} to ${job.phone}`, {
+          this.store.addLog("error", `Failed sending ${job.reason} to ${job.phone}`, {
             error: err.message
           });
         }
 
         if (this.queue.length > 0) {
-          const { minSendDelayMs, maxSendDelayMs } = getSettings();
+          const { minSendDelayMs, maxSendDelayMs } = this.getSettings();
           const span = Math.max(0, maxSendDelayMs - minSendDelayMs);
           const delay = minSendDelayMs + Math.floor(Math.random() * (span + 1));
           await wait(delay);
@@ -901,4 +930,6 @@ class WhatsAppService {
   }
 }
 
-module.exports = new WhatsAppService();
+const defaultWhatsappService = new WhatsAppService();
+module.exports = defaultWhatsappService;
+module.exports.WhatsAppService = WhatsAppService;
