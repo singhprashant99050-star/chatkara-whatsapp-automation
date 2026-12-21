@@ -1,12 +1,20 @@
-const { getSettings } = require("./config");
-const { getActiveOffer, getConversation, findCustomer } = require("./store");
-const {
-  searchMenu,
-  getMenuSummary,
-  getMenuPdfPath,
-  findFilteredMenuRequest,
-  isFullMenuRequest
-} = require("./menuLoader");
+const defaultConfig = require("./config");
+const defaultStore = require("./store");
+const defaultMenuLoader = require("./menuLoader");
+
+function createAiResponder({
+  getSettings = defaultConfig.getSettings,
+  store = defaultStore,
+  menuLoader = defaultMenuLoader
+} = {}) {
+  const { getActiveOffer, getConversation, findCustomer } = store;
+  const {
+    searchMenu,
+    getMenuSummary,
+    getMenuPdfPath,
+    findFilteredMenuRequest,
+    isFullMenuRequest
+  } = menuLoader;
 
 function cleanShortReply(raw) {
   const text = String(raw || "").replace(/\r/g, "").trim();
@@ -66,12 +74,13 @@ function buildSystemPrompt(customerName, userMessage, history = [], preferredLan
       ? `6. Do NOT mention the customer's name again in this reply.`
       : `6. Address the customer naturally as "${customerName}" once if helpful, and avoid repeating their name.`;
 
+  const bizType = settings.businessType || "restaurant";
   const matchedText =
     matches.length > 0
       ? matches
-          .map((d) => `- ${d.name} (${d.type === "veg" ? "Veg" : "Non-Veg"}) — ${d.price}`)
+          .map((d) => `- ${d.name}${d.type ? ` (${d.type === "veg" ? "Veg" : "Non-Veg"})` : ""}${d.price ? ` — ${d.price}` : ""}`)
           .join("\n")
-      : "No exact dish matched; answer the customer's actual question accurately without pushing random dishes.";
+      : "No exact catalog item matched; answer the customer's actual question accurately without pushing random items.";
 
   const offerText = activeOffer
     ? `Active Offer: "${activeOffer.title}" — ${activeOffer.message}`
@@ -84,16 +93,18 @@ function buildSystemPrompt(customerName, userMessage, history = [], preferredLan
       ? `1. STRICTLY reply in clean, polite English. Do not switch languages.`
       : `1. STRICTLY reply in warm, natural Hinglish (Hindi written in Roman/English script + simple English words). NEVER write Devanagari script or switch to stiff pure English.`;
 
+  const extraInstructions = settings.customNotes ? `\nBusiness Notes: ${settings.customNotes}` : "";
+
   return [
-    `You are the official AI Assistant for "${settings.restaurantName}" restaurant.`,
-    `Customer: ${customerName || "Guest"} | Hours: ${settings.restaurantHours} | Location: ${settings.restaurantLocation} | Phone: ${settings.restaurantPhone || "+91 93087 53934"} | Review: ${settings.googleReviewUrl}`,
-    `Menu (${summary.totalDishes} dishes):\n${matchedText}\n${offerText}`,
+    `You are the official AI Assistant for "${settings.restaurantName}" (${bizType}).`,
+    `Customer: ${customerName || "Guest"} | Hours: ${settings.restaurantHours} | Location: ${settings.restaurantLocation} | Phone: ${settings.restaurantPhone || ""}${settings.googleReviewUrl ? ` | Review: ${settings.googleReviewUrl}` : ""}${extraInstructions}`,
+    `Catalog/Menu (${summary.totalDishes} items):\n${matchedText}\n${offerText}`,
     `Strict Rules:`,
     languageRule,
-    `2. Carefully understand and accurately answer what the customer actually asked (location/address, timings, menu/dishes, offers, price, table booking). If they ask who you are ("who is this" / "tum kaun ho"), introduce yourself simply as the AI Assistant for ${settings.restaurantName}.`,
-    `3. NEVER push or force random dishes or offers unless the customer asked about offers or recommendations. If they already selected an offer or dish, confirm that choice politely.`,
+    `2. Carefully understand and accurately answer what the customer actually asked (location/address, timings, menu/catalog/services, offers, price, booking/appointment). If they ask who you are ("who is this" / "tum kaun ho"), introduce yourself simply as the AI Assistant for ${settings.restaurantName}.`,
+    `3. NEVER push or force random items or offers unless the customer asked about offers or recommendations. If they already selected an offer or item, confirm that choice politely.`,
     `4. Keep every reply short and crisp: 1-2 brief sentences (under 28 words total). NEVER repeat upsell lines or tell them "reply Menu to see menu".`,
-    `5. Quote only dishes & prices from the list above. NEVER say owner/manager will reply—handle every question directly yourself.`,
+    `5. Quote only items & prices from the list above. NEVER say owner/manager will reply—handle every question directly yourself.`,
     nameLine
   ].join("\n\n");
 }
@@ -159,20 +170,28 @@ async function callGeminiModel({ apiKey, model, systemPrompt, history, userMessa
 }
 
 async function callGeminiFree({ apiKey, model, systemPrompt, history, userMessage }) {
-  try {
-    return await callGeminiModel({ apiKey, model, systemPrompt, history, userMessage });
-  } catch (err) {
-    if (err.status === 400 || err.status === 503 || err.status === 429 || err.status === 404) {
+  const candidates = [];
+  for (const m of [model, "gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.0-flash"]) {
+    if (m && !candidates.includes(m)) candidates.push(m);
+  }
+  let lastErr = null;
+  for (const candidate of candidates) {
+    try {
       return await callGeminiModel({
         apiKey,
-        model: "gemini-2.5-flash-lite",
+        model: candidate,
         systemPrompt,
         history,
         userMessage
       });
+    } catch (err) {
+      lastErr = err;
+      if (![400, 404, 429, 500, 503].includes(err.status)) {
+        throw err;
+      }
     }
-    throw err;
   }
+  throw lastErr || new Error("All Gemini models failed");
 }
 
 async function callGroqFree({ apiKey, model, systemPrompt, history, userMessage }) {
@@ -244,7 +263,7 @@ function resolveReplyLanguage(userMessage, preferredLanguage = "") {
 
 function parseLanguageChoice(userMessage, awaitingLanguageSelection = false) {
   const q = String(userMessage || "").toLowerCase().trim();
-  if (!q) return null;
+  if (!q || q.split(/\s+/).length > 5) return null;
   if (/^(?:option\s*)?1$|\bhinglish\b/i.test(q)) {
     return q === "1" || q === "option 1" ? (awaitingLanguageSelection ? "hinglish" : null) : "hinglish";
   }
@@ -393,6 +412,57 @@ function buildLocalMenuReply(customerName, userMessage, history = [], preferredL
     return `Koi baat nahi ji! Jab bhi mann ho humein message kar lijiyega. 😊`;
   }
 
+  if (/\b(kaise\s*ho|kaisa\s*hai|kaisi\s*ho|kya\s*haal|sab\s*badhiya|sab\s*theek|how\s*are\s*you|how\s*r\s*u|what'?s\s*up|wassup)\b|कैसे\s*ह[ोै]|क्या\s*हाल/i.test(text)) {
+    if (lang === "hindi") {
+      return `मैं बिल्कुल ठीक हूँ जी! 😊 आप बताइए, आज मैं आपकी क्या मदद कर सकता हूँ?`;
+    }
+    if (lang === "english") {
+      return `I'm doing great, thank you for asking! 😊 How can I help you today?`;
+    }
+    return `Main ekdum badhiya hoon ji, aap batayein kaise hain? 😊 Aaj kya sewa karoon aapki?`;
+  }
+
+  if (/^(haan|han|hanji|haan\s*ji|ji|yes|yep|yeah|hmm+|accha|acha|achha|theek|thik|theek\s*hai|thik\s*hai|sahi\s*hai|nice|good|great|cool|awesome|superb)[\s!.,🙏😊👍]*$/i.test(text)) {
+    if (lang === "hindi") {
+      return `जी बिल्कुल! 😊 बताइए आगे क्या जानना चाहते हैं?`;
+    }
+    if (lang === "english") {
+      return `Sounds good! 😊 Let me know whenever you need anything.`;
+    }
+    return `Haan ji bilkul! 😊 Batayein aage aur kuch poochna ho toh?`;
+  }
+
+  if (/\b(tasty|yummy|delicious|loved\s*it|amazing|awesome\s*food|bahut\s*accha|badiya\s*tha|mast\s*tha|swaad|maza\s*aaya)\b|स्वादिष्ट|बहुत\s*अच्छा/i.test(text)) {
+    if (lang === "hindi") {
+      return `आपकी तारीफ़ सुनकर बहुत खुशी हुई! 🙏 हमेशा इसी स्वाद के साथ आपकी सेवा में हाज़िर हैं। 😊`;
+    }
+    if (lang === "english") {
+      return `Thank you so much for the kind words! 🙏 We're always delighted to serve you! 😊`;
+    }
+    return `Dil se shukriya! 🙏 Yeh sunkar bahut khushi hui, agli baar bhi zaroor aaiyega! 😊`;
+  }
+
+  if (/\b(deliver|delivery|parcel|takeaway|pack|home\s*delivery|zomato|swiggy)\b|डिलीवरी|पार्सल/i.test(text)) {
+    const phoneInfo = settings.restaurantPhone ? ` Iske liye ${settings.restaurantPhone} par call kar sakte hain.` : "";
+    if (lang === "hindi") {
+      return `जी, हमारे यहाँ डाइन-इन और पार्सल/टेकअवे दोनों उपलब्ध हैं!${phoneInfo ? ` अधिक जानकारी के लिए ${settings.restaurantPhone} पर कॉल करें।` : ""}`;
+    }
+    if (lang === "english") {
+      return `Yes, we offer both dine-in and takeaway/parcel!${settings.restaurantPhone ? ` Please call ${settings.restaurantPhone} for quick order coordination.` : ""}`;
+    }
+    return `Ji bilkul! Dine-in ke saath takeaway/parcel bhi available hai.${phoneInfo}`;
+  }
+
+  if (/\b(family|party|birthday|anniversary|celebrat|group|parking|kids|couple)\b|बर्थडे|पार्टी|फैमिली/i.test(text)) {
+    if (lang === "hindi") {
+      return `जी हाँ! *${settings.restaurantName}* परिवार और दोस्तों के साथ सेलिब्रेशन के लिए बेहतरीन जगह है। 😊 कितने लोगों का प्लान है?`;
+    }
+    if (lang === "english") {
+      return `Absolutely! *${settings.restaurantName}* is great for family dining & group celebrations. 😊 How many guests are you planning for?`;
+    }
+    return `Bilkul ji! *${settings.restaurantName}* family dining aur celebrations ke liye perfect jagah hai. 😊 Batayein kitne logon ka plan hai?`;
+  }
+
   if (isGreetingOnly(userMessage)) {
     if (lang === "hindi") {
       return `हाँ जी! बताइए आज *${settings.restaurantName}* से क्या ऑर्डर करना या टेबल बुक करना पसंद करेंगे? 😊`;
@@ -482,13 +552,20 @@ function buildLocalMenuReply(customerName, userMessage, history = [], preferredL
     return `Ji, *${d.name}* (${d.price}) available hai! Batayein order mein add karein ya koi aur jaankari chahiye?`;
   }
 
+  const lastMenuPitch = /menu chahiye|offers dekhne|menu, today/i.test(lastAssistantText);
   if (lang === "hindi") {
-    return `जी बिल्कुल! बताइए आज *${settings.restaurantName}* से मेन्यू देखना है, ऑफर्स जानने हैं, पता पूछना है या टेबल बुक करनी है? 😊`;
+    return lastMenuPitch
+      ? `जी समझ गया! आप आराम से बताइए क्या पूछना या करवाना चाहते हैं? 😊`
+      : `जी बताइए! *${settings.restaurantName}* में आपकी किस तरह मदद करूँ? 😊`;
   }
   if (lang === "english") {
-    return `I'd be happy to help! Ask me about *${settings.restaurantName}*'s menu, today's offers, location/timings, or table booking. 😊`;
+    return lastMenuPitch
+      ? `Got it! Feel free to ask me anything specific you'd like to know. 😊`
+      : `Sure, how can I help you at *${settings.restaurantName}* today? 😊`;
   }
-  return `Ji bilkul! Batayein aapko *${settings.restaurantName}* ka menu chahiye, offers dekhne hain, address/timing jaanni hai ya table book karni hai? 😊`;
+  return lastMenuPitch
+    ? `Ji samajh gaya! Aap bejhijhak batayein kya poochna chahte hain? 😊`
+    : `Ji batayein! *${settings.restaurantName}* se judi koi bhi baat pooch sakte hain. 😊`;
 }
 
 function formatFilteredMenuReply(filtered, lang, restaurantName) {
@@ -590,6 +667,7 @@ async function generateHumanReply({ phone, customerName, userMessage, preferredL
     };
   }
   const systemPrompt = buildSystemPrompt(customerName, userMessage, history, activeLangPref);
+  let lastAiError = "";
 
   try {
     if (settings.aiProvider === "gemini" && settings.geminiApiKey) {
@@ -613,13 +691,32 @@ async function generateHumanReply({ phone, customerName, userMessage, preferredL
       return { reply, engine: "groq", sendMenuPdf: false };
     }
   } catch (err) {
-    console.error("[AI fallback triggered]", err.message);
+    lastAiError = err?.message || String(err);
+    console.error("[AI fallback triggered]", lastAiError);
+    if (typeof store.addLog === "function") {
+      store.addLog("ai", `AI fallback: ${lastAiError.slice(0, 140)}`);
+    }
+    if (settings.aiProvider === "gemini" && settings.groqApiKey) {
+      try {
+        const reply = await callGroqFree({
+          apiKey: settings.groqApiKey,
+          model: settings.groqModel,
+          systemPrompt,
+          history,
+          userMessage
+        });
+        return { reply, engine: "groq-failover", sendMenuPdf: false };
+      } catch (groqErr) {
+        lastAiError += ` | Groq: ${groqErr?.message || groqErr}`;
+      }
+    }
   }
 
   return {
     reply: buildLocalMenuReply(customerName, userMessage, history, activeLangPref),
     engine: "local-menu-fallback",
-    sendMenuPdf: false
+    sendMenuPdf: false,
+    ...(lastAiError ? { aiError: lastAiError } : {})
   };
 }
 
@@ -635,23 +732,59 @@ function buildIncomingWelcomeMessage(customerName) {
   const hasRealName = Boolean(cleanName && !/^(guest|friend)$/i.test(cleanName));
   const guest = hasRealName ? `, ${cleanName}` : "";
 
-  return [
-    `Welcome to *${settings.restaurantName}* restaurant${guest}! 🍽️✨`,
+  if (settings.customWelcomeMessage && String(settings.customWelcomeMessage).trim()) {
+    return String(settings.customWelcomeMessage)
+      .replace(/\{\{\s*name\s*\}\}/gi, cleanName || "Friend")
+      .replace(/\{\{\s*business\s*\}\}/gi, settings.restaurantName || "Business")
+      .replace(/\{\{\s*location\s*\}\}/gi, settings.restaurantLocation || "")
+      .replace(/\{\{\s*phone\s*\}\}/gi, settings.restaurantPhone || "");
+  }
+
+  if (!settings.isBusinessTenant && String(settings.restaurantName || "").toUpperCase() === "CHATKARA") {
+    return [
+      `Welcome to *${settings.restaurantName}* restaurant${guest}! 🍽️✨`,
+      ``,
+      `Taaza garma-garam dishes, chatpate asli masalon ka lajawab swaad aur sukoon bhari family vibe — *${settings.restaurantName}* mein har bite dil jeet leti hai! 😋❤️`,
+      ``,
+      `📍 *Address:* https://maps.app.goo.gl/gXihnw9M83gCi8Ze7`,
+      `📞 *For more info:* 09308753934`,
+      ``,
+      `Bataiye aaj aapke liye kya special order karein ya family/friends ke saath table book karein? 🙏`
+    ].join("\n");
+  }
+
+  const bizLabel = settings.businessType ? ` ${settings.businessType}` : "";
+  const lines = [
+    `Welcome to *${settings.restaurantName}*${bizLabel}${guest}! ✨`,
     ``,
-    `Taaza garma-garam dishes, chatpate asli masalon ka lajawab swaad aur sukoon bhari family vibe — *${settings.restaurantName}* mein har bite dil jeet leti hai! 😋❤️`,
-    ``,
-    `📍 *Address:* https://maps.app.goo.gl/gXihnw9M83gCi8Ze7`,
-    `📞 *For more info:* 09308753934`,
-    ``,
-    `Bataiye aaj aapke liye kya special order karein ya family/friends ke saath table book karein? 🙏`
-  ].join("\n");
+    `Aapka swagat hai *${settings.restaurantName}* mein! Hum aapko behtareen service aur quality experience dene ke liye hamesha tayyar hain. 😊`
+  ];
+  if (settings.restaurantLocation) {
+    lines.push(``, `📍 *Address:* ${settings.restaurantLocation}`);
+  }
+  if (settings.restaurantPhone) {
+    lines.push(`📞 *Contact:* ${settings.restaurantPhone}`);
+  }
+  if (settings.restaurantHours) {
+    lines.push(`🕒 *Timings:* ${settings.restaurantHours}`);
+  }
+  lines.push(``, `Batayein aaj hum aapki kya madad kar sakte hain? 🙏`);
+  return lines.join("\n");
 }
 
+  return {
+    generateHumanReply,
+    buildIncomingWelcomeMessage,
+    buildLanguagePromptMessage,
+    buildLanguageAckMessage,
+    parseLanguageChoice,
+    isGreetingOnly
+  };
+}
+
+const defaultAiResponder = createAiResponder();
+
 module.exports = {
-  generateHumanReply,
-  buildIncomingWelcomeMessage,
-  buildLanguagePromptMessage,
-  buildLanguageAckMessage,
-  parseLanguageChoice,
-  isGreetingOnly
+  ...defaultAiResponder,
+  createAiResponder
 };
