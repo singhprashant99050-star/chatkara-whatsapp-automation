@@ -3,12 +3,16 @@ const path = require("path");
 
 const SYNCED_DATA_FILES = new Set([
   "bots.json",
+  "businesses.json",
   "settings.json",
   "customers.json",
   "offers.json",
   "conversations.json",
   "bot-conversations.json",
-  "contacts-main.json"
+  "contacts-main.json",
+  "contacts.json",
+  "menu-custom.json",
+  "menu-pdf.json"
 ]);
 
 function getRestConfig() {
@@ -90,27 +94,35 @@ function parseHgetallResult(raw) {
 
 const dataQueueByFile = new Map();
 
-function saveDataJson(fileName, data) {
+function buildDataHashKey(prefix, namespace = "") {
+  const cleanNs = String(namespace || "").trim().replace(/^:+|:+$/g, "");
+  return cleanNs ? `${prefix}:data:${cleanNs}` : `${prefix}:data`;
+}
+
+function saveDataJson(fileName, data, namespace = "") {
   if (!isCloudEnabled() || !SYNCED_DATA_FILES.has(fileName)) return Promise.resolve(false);
   const { prefix } = getRestConfig();
-  const prev = dataQueueByFile.get(fileName) || Promise.resolve();
+  const hashKey = buildDataHashKey(prefix, namespace);
+  const queueKey = `${hashKey}:${fileName}`;
+  const prev = dataQueueByFile.get(queueKey) || Promise.resolve();
   const next = prev
     .catch(() => {})
     .then(() =>
-      redisCommand(["HSET", `${prefix}:data`, fileName, JSON.stringify(data)])
+      redisCommand(["HSET", hashKey, fileName, JSON.stringify(data)])
     )
     .catch((err) => {
-      console.error(`[CloudStore saveDataJson ${fileName}]`, err.message);
+      console.error(`[CloudStore saveDataJson ${queueKey}]`, err.message);
     });
-  dataQueueByFile.set(fileName, next);
+  dataQueueByFile.set(queueKey, next);
   return next;
 }
 
-async function restoreAppData(dataDir) {
+async function restoreAppData(dataDir, namespace = "") {
   if (!isCloudEnabled()) return false;
   const { prefix } = getRestConfig();
+  const hashKey = buildDataHashKey(prefix, namespace);
   try {
-    const raw = await redisCommand(["HGETALL", `${prefix}:data`]);
+    const raw = await redisCommand(["HGETALL", hashKey]);
     const entries = parseHgetallResult(raw);
     if (!entries.length) return false;
 
@@ -124,10 +136,23 @@ async function restoreAppData(dataDir) {
       fs.writeFileSync(tmp, jsonStr, "utf8");
       fs.renameSync(tmp, target);
     }
-    console.log(`[CloudStore] Restored ${entries.length} data file(s) from Upstash (${prefix})`);
+    console.log(`[CloudStore] Restored ${entries.length} data file(s) from Upstash (${hashKey})`);
     return true;
   } catch (err) {
-    console.error("[CloudStore restoreAppData]", err.message);
+    console.error(`[CloudStore restoreAppData ${hashKey}]`, err.message);
+    return false;
+  }
+}
+
+async function deleteCloudNamespaceData(namespace = "") {
+  if (!isCloudEnabled() || !namespace) return false;
+  const { prefix } = getRestConfig();
+  const hashKey = buildDataHashKey(prefix, namespace);
+  try {
+    await redisCommand(["DEL", hashKey]);
+    return true;
+  } catch (err) {
+    console.error(`[CloudStore deleteCloudNamespaceData ${hashKey}]`, err.message);
     return false;
   }
 }
@@ -235,6 +260,7 @@ module.exports = {
   isCloudEnabled,
   saveDataJson,
   restoreAppData,
+  deleteCloudNamespaceData,
   hasAuthSession,
   clearCloudAuth,
   useCloudOrFileAuthState
