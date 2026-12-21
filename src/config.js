@@ -41,41 +41,51 @@ const LEGACY_REVIEW_TEMPLATES = [
   "Welcome to *{restaurant}*, {name}! 😊🍽️\n\nRatu Road, Ranchi mein aane ke liye dil se shukriya — umeed hai aapko humara swaad aur service bahut pasand aayi hogi! ✨\n\n⭐ Agar aapko humara khana accha laga, toh 20 second nikaal kar apna Google Review zaroor share karein:\n{reviewUrl}\n\nWarm regards,\nTeam *{restaurant}* ❤️"
 ];
 
-function ensureDataDir() {
-  if (!fs.existsSync(DATA_DIR)) {
-    fs.mkdirSync(DATA_DIR, { recursive: true });
+function createConfig({ dataDir = DATA_DIR, cloudNamespace = "", defaultOverrides = {} } = {}) {
+  const settingsFile = path.join(dataDir, "settings.json");
+  const baseDefaults = { ...DEFAULT_SETTINGS, ...(defaultOverrides || {}) };
+
+  function ensureDir() {
+    if (!fs.existsSync(dataDir)) {
+      fs.mkdirSync(dataDir, { recursive: true });
+    }
   }
+
+  function getSettings() {
+    ensureDir();
+    if (!fs.existsSync(settingsFile)) {
+      fs.writeFileSync(settingsFile, JSON.stringify(baseDefaults, null, 2), "utf8");
+      return { ...baseDefaults };
+    }
+    try {
+      const saved = JSON.parse(fs.readFileSync(settingsFile, "utf8"));
+      const merged = { ...baseDefaults, ...saved };
+      if (!cloudNamespace && LEGACY_REVIEW_TEMPLATES.includes(saved.reviewMessageTemplate)) {
+        merged.reviewMessageTemplate = baseDefaults.reviewMessageTemplate;
+      }
+      if (merged.geminiModel === "gemini-3.8-flash" || merged.geminiModel === "gemini-3.5-flash-lite") {
+        merged.geminiModel = "gemini-2.5-flash-lite";
+      }
+      return merged;
+    } catch {
+      return { ...baseDefaults };
+    }
+  }
+
+  function updateSettings(patch) {
+    const current = getSettings();
+    const next = { ...current, ...(patch || {}) };
+    ensureDir();
+    fs.writeFileSync(settingsFile, JSON.stringify(next, null, 2), "utf8");
+    cloudStore.saveDataJson("settings.json", next, cloudNamespace);
+    return next;
+  }
+
+  return { DATA_DIR: dataDir, getSettings, updateSettings };
 }
 
-function getSettings() {
-  ensureDataDir();
-  if (!fs.existsSync(SETTINGS_FILE)) {
-    fs.writeFileSync(SETTINGS_FILE, JSON.stringify(DEFAULT_SETTINGS, null, 2), "utf8");
-    return { ...DEFAULT_SETTINGS };
-  }
-  try {
-    const saved = JSON.parse(fs.readFileSync(SETTINGS_FILE, "utf8"));
-    const merged = { ...DEFAULT_SETTINGS, ...saved };
-    if (LEGACY_REVIEW_TEMPLATES.includes(saved.reviewMessageTemplate)) {
-      merged.reviewMessageTemplate = DEFAULT_SETTINGS.reviewMessageTemplate;
-    }
-    if (merged.geminiModel === "gemini-3.8-flash" || merged.geminiModel === "gemini-3.5-flash-lite") {
-      merged.geminiModel = "gemini-2.5-flash-lite";
-    }
-    return merged;
-  } catch {
-    return { ...DEFAULT_SETTINGS };
-  }
-}
-
-function updateSettings(patch) {
-  const current = getSettings();
-  const next = { ...current, ...patch };
-  ensureDataDir();
-  fs.writeFileSync(SETTINGS_FILE, JSON.stringify(next, null, 2), "utf8");
-  cloudStore.saveDataJson("settings.json", next);
-  return next;
-}
+const mainConfig = createConfig({ dataDir: DATA_DIR, cloudNamespace: "" });
+const { getSettings, updateSettings } = mainConfig;
 
 function detectBrowserExecutable() {
   const envPath = process.env.CHROME_PATH || process.env.PUPPETEER_EXECUTABLE_PATH;
@@ -99,5 +109,6 @@ module.exports = {
   PORT: Number(process.env.PORT || 3000),
   getSettings,
   updateSettings,
-  detectBrowserExecutable
+  detectBrowserExecutable,
+  createConfig
 };
