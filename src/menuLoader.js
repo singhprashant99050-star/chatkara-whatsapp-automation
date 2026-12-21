@@ -1,6 +1,7 @@
 const fs = require("fs");
 const path = require("path");
 const vm = require("vm");
+const cloudStore = require("./cloudStore");
 
 const MENU_CANDIDATES = [
   path.join(__dirname, "..", "menu-data.js"),
@@ -12,35 +13,165 @@ const MENU_PDF_CANDIDATES = [
   path.join(__dirname, "..", "..", "Chatkara_Menu.pdf")
 ];
 
-let cachedMenu = null;
-
-function getMenuPdfPath() {
-  return MENU_PDF_CANDIDATES.find((p) => fs.existsSync(p)) || null;
-}
-
-function loadMenu() {
-  if (cachedMenu) return cachedMenu;
-
-  const menuPath = MENU_CANDIDATES.find((p) => fs.existsSync(p));
-  if (!menuPath) {
-    cachedMenu = { categories: [], items: [] };
-    return cachedMenu;
+function parseCatalogText(rawText) {
+  const trimmed = String(rawText || "").trim();
+  if (!trimmed) {
+    return { categories: [], items: [] };
   }
 
-  const code = fs.readFileSync(menuPath, "utf8");
-  const sandbox = {};
-  vm.createContext(sandbox);
-  vm.runInContext(
-    `${code}\n;this.MENU_CATEGORIES = MENU_CATEGORIES; this.MENU_ITEMS = MENU_ITEMS;`,
-    sandbox
-  );
+  if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
+    try {
+      const parsed = JSON.parse(trimmed);
+      if (Array.isArray(parsed)) {
+        const items = parsed
+          .filter((x) => x && x.name)
+          .map((x, idx) => ({
+            id: x.id || `item_${idx + 1}`,
+            name: String(x.name).trim(),
+            price: x.price != null ? String(x.price).trim() : "",
+            desc: String(x.desc || x.description || "").trim(),
+            category: String(x.category || "general").toLowerCase().replace(/[^a-z0-9]+/g, "_"),
+            type: String(x.type || "veg").toLowerCase()
+          }));
+        const catSet = new Map();
+        for (const it of items) {
+          if (!catSet.has(it.category)) catSet.set(it.category, it.category.replace(/_/g, " "));
+        }
+        const categories = Array.from(catSet.entries()).map(([id, name]) => ({ id, name }));
+        return { categories, items };
+      }
+      if (parsed && Array.isArray(parsed.items)) {
+        return {
+          categories: Array.isArray(parsed.categories) ? parsed.categories : [],
+          items: parsed.items
+        };
+      }
+    } catch {
+      // fall through to line parser
+    }
+  }
 
-  cachedMenu = {
-    categories: Array.isArray(sandbox.MENU_CATEGORIES) ? sandbox.MENU_CATEGORIES : [],
-    items: Array.isArray(sandbox.MENU_ITEMS) ? sandbox.MENU_ITEMS : []
-  };
-  return cachedMenu;
+  const lines = trimmed.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  let currentCategoryName = "Services & Offerings";
+  let currentCategoryId = "general";
+  const categoryMap = new Map();
+  const items = [];
+
+  for (const line of lines) {
+    const catMatch = line.match(/^(?:category|section|heading|#)\s*[:\-]\s*(.+)$/i) || line.match(/^\[(.+)\]$/);
+    if (catMatch) {
+      currentCategoryName = catMatch[1].trim();
+      currentCategoryId = currentCategoryName.toLowerCase().replace(/[^a-z0-9]+/g, "_") || "general";
+      categoryMap.set(currentCategoryId, currentCategoryName);
+      continue;
+    }
+
+    const parts = line.split(/\s*(?:\||::|\s+[-–]\s+)\s*/);
+    const name = (parts[0] || "").trim();
+    if (!name) continue;
+    let price = "";
+    let desc = "";
+    if (parts.length >= 2) {
+      if (/\d/.test(parts[1]) && parts[1].length <= 24) {
+        price = parts[1].trim();
+        desc = parts.slice(2).join(" - ").trim();
+      } else {
+        desc = parts.slice(1).join(" - ").trim();
+      }
+    }
+
+    if (!categoryMap.has(currentCategoryId)) {
+      categoryMap.set(currentCategoryId, currentCategoryName);
+    }
+
+    items.push({
+      id: `item_${items.length + 1}`,
+      name,
+      price,
+      desc,
+      category: currentCategoryId,
+      type: /\b(non[\s-]?veg|chicken|mutton|fish|egg)\b/i.test(`${name} ${desc}`) ? "nonveg" : "veg"
+    });
+  }
+
+  const categories = Array.from(categoryMap.entries()).map(([id, name]) => ({ id, name }));
+  return { categories, items };
 }
+
+function createMenuLoader({ dataDir = null, cloudNamespace = "", useStaticMenu = true } = {}) {
+  const customMenuFile = dataDir ? path.join(dataDir, "menu-custom.json") : null;
+  const customPdfFile = dataDir ? path.join(dataDir, "menu.pdf") : null;
+  const customPdfJsonFile = dataDir ? path.join(dataDir, "menu-pdf.json") : null;
+  let cachedMenu = null;
+
+  function clearCache() {
+    cachedMenu = null;
+  }
+
+  function getMenuPdfPath() {
+    if (customPdfFile && fs.existsSync(customPdfFile)) {
+      return customPdfFile;
+    }
+    if (customPdfFile && customPdfJsonFile && fs.existsSync(customPdfJsonFile)) {
+      try {
+        const parsed = JSON.parse(fs.readFileSync(customPdfJsonFile, "utf8"));
+        if (parsed?.base64) {
+          fs.writeFileSync(customPdfFile, Buffer.from(parsed.base64, "base64"));
+          return customPdfFile;
+        }
+      } catch {
+        // ignore corrupt pdf backup
+      }
+    }
+    if (!useStaticMenu) {
+      return null;
+    }
+    return MENU_PDF_CANDIDATES.find((p) => fs.existsSync(p)) || null;
+  }
+
+  function loadMenu() {
+    if (cachedMenu) return cachedMenu;
+
+    if (customMenuFile && fs.existsSync(customMenuFile)) {
+      try {
+        const parsed = JSON.parse(fs.readFileSync(customMenuFile, "utf8"));
+        if (parsed && Array.isArray(parsed.items)) {
+          cachedMenu = {
+            categories: Array.isArray(parsed.categories) ? parsed.categories : [],
+            items: parsed.items
+          };
+          return cachedMenu;
+        }
+      } catch {
+        // ignore corrupt custom file
+      }
+    }
+
+    if (!useStaticMenu) {
+      cachedMenu = { categories: [], items: [] };
+      return cachedMenu;
+    }
+
+    const menuPath = MENU_CANDIDATES.find((p) => fs.existsSync(p));
+    if (!menuPath) {
+      cachedMenu = { categories: [], items: [] };
+      return cachedMenu;
+    }
+
+    const code = fs.readFileSync(menuPath, "utf8");
+    const sandbox = {};
+    vm.createContext(sandbox);
+    vm.runInContext(
+      `${code}\n;this.MENU_CATEGORIES = MENU_CATEGORIES; this.MENU_ITEMS = MENU_ITEMS;`,
+      sandbox
+    );
+
+    cachedMenu = {
+      categories: Array.isArray(sandbox.MENU_CATEGORIES) ? sandbox.MENU_CATEGORIES : [],
+      items: Array.isArray(sandbox.MENU_ITEMS) ? sandbox.MENU_ITEMS : []
+    };
+    return cachedMenu;
+  }
 
 const TOPIC_RULES = [
   { label: "Chicken", keywords: ["chicken", "murg", "dehati chicken", "चिकन"], categoryIds: ["main_chicken"] },
@@ -249,23 +380,86 @@ function searchMenu(query, limit = 12) {
   return scored.slice(0, limit).map((entry) => entry.item);
 }
 
-function getMenuSummary() {
-  const { categories, items } = loadMenu();
-  const categoryNames = categories
-    .filter((c) => c.id !== "all")
-    .map((c) => c.name)
-    .join(", ");
+  function getMenuSummary() {
+    const { categories, items } = loadMenu();
+    const categoryNames = categories
+      .filter((c) => c.id !== "all")
+      .map((c) => c.name)
+      .join(", ");
+    return {
+      totalDishes: items.length,
+      categoryNames
+    };
+  }
+
+  function saveCatalogText(rawText) {
+    if (!customMenuFile) {
+      throw new Error("Catalog editing is only supported when dataDir is configured");
+    }
+    fs.mkdirSync(path.dirname(customMenuFile), { recursive: true });
+    const parsed = parseCatalogText(rawText);
+    fs.writeFileSync(customMenuFile, JSON.stringify(parsed, null, 2), "utf8");
+    cloudStore.saveDataJson("menu-custom.json", parsed, cloudNamespace);
+    clearCache();
+    return {
+      totalDishes: parsed.items.length,
+      categoriesCount: parsed.categories.length,
+      items: parsed.items
+    };
+  }
+
+  function saveMenuPdfBuffer(buffer) {
+    if (!customPdfFile) {
+      throw new Error("PDF menu upload is only supported when dataDir is configured");
+    }
+    if (!Buffer.isBuffer(buffer) || buffer.length === 0) {
+      throw new Error("Valid PDF binary buffer is required");
+    }
+    fs.mkdirSync(path.dirname(customPdfFile), { recursive: true });
+    fs.writeFileSync(customPdfFile, buffer);
+    if (customPdfJsonFile && buffer.length <= 3 * 1024 * 1024) {
+      const payload = { base64: buffer.toString("base64"), size: buffer.length };
+      fs.writeFileSync(customPdfJsonFile, JSON.stringify(payload), "utf8");
+      cloudStore.saveDataJson("menu-pdf.json", payload, cloudNamespace);
+    }
+    return { ok: true, size: buffer.length, pdfPath: customPdfFile };
+  }
+
+  function getCatalogInfo() {
+    const menu = loadMenu();
+    const pdfPath = getMenuPdfPath();
+    const previewLines = menu.items.slice(0, 60).map((it) => {
+      const pricePart = it.price ? ` - ${it.price}` : "";
+      const descPart = it.desc ? ` - ${it.desc}` : "";
+      return `${it.name}${pricePart}${descPart}`;
+    });
+    return {
+      totalDishes: menu.items.length,
+      categoryNames: menu.categories.filter((c) => c.id !== "all").map((c) => c.name).join(", "),
+      hasPdf: Boolean(pdfPath),
+      hasCustomMenu: Boolean(customMenuFile && fs.existsSync(customMenuFile)),
+      previewLines
+    };
+  }
+
   return {
-    totalDishes: items.length,
-    categoryNames
+    loadMenu,
+    clearCache,
+    searchMenu,
+    getMenuSummary,
+    getMenuPdfPath,
+    findFilteredMenuRequest,
+    isFullMenuRequest,
+    saveCatalogText,
+    saveMenuPdfBuffer,
+    getCatalogInfo
   };
 }
 
+const defaultMenuLoader = createMenuLoader();
+
 module.exports = {
-  loadMenu,
-  searchMenu,
-  getMenuSummary,
-  getMenuPdfPath,
-  findFilteredMenuRequest,
-  isFullMenuRequest
+  ...defaultMenuLoader,
+  createMenuLoader,
+  parseCatalogText
 };
