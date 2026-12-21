@@ -1,0 +1,121 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Business Owner Login</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: radial-gradient(circle at top, #13281d 0%, #0b0f17 60%);
+      color: #f1f5f9;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+    }
+    .card {
+      width: 100%;
+      max-width: 400px;
+      background: #121826;
+      border: 1px solid #1e293b;
+      border-radius: 18px;
+      padding: 32px 26px;
+      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.5);
+    }
+    .badge {
+      display: inline-block;
+      background: rgba(34, 197, 94, 0.14);
+      color: #4ade80;
+      border: 1px solid rgba(34, 197, 94, 0.3);
+      padding: 4px 12px;
+      border-radius: 999px;
+      font-size: 0.78rem;
+      font-weight: 700;
+      margin-bottom: 12px;
+    }
+    h1 { margin: 0 0 6px; font-size: 1.45rem; }
+    p { margin: 0 0 20px; color: #94a3b8; font-size: 0.9rem; }
+    label { display: block; font-size: 0.82rem; color: #cbd5e1; margin-bottom: 6px; }
+    input {
+      width: 100%;
+      padding: 12px 14px;
+      border-radius: 10px;
+      border: 1px solid #283548;
+      background: #0b111d;
+      color: #fff;
+      font-size: 1rem;
+      outline: none;
+    }
+    input:focus { border-color: #22c55e; }
+    button {
+      width: 100%;
+      margin-top: 16px;
+      padding: 12px;
+      border: none;
+      border-radius: 10px;
+      background: #22c55e;
+      color: #052e16;
+      font-size: 0.98rem;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    button:hover { background: #16a34a; color: #fff; }
+    .error { margin-top: 12px; color: #fca5a5; font-size: 0.85rem; display: none; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <div id="bizTypeBadge" class="badge">BUSINESS WORKSPACE</div>
+    <h1 id="bizHeading">Owner Sign In</h1>
+    <p>Enter your Business Passcode to open your private WhatsApp Automation workspace.</p>
+    <form onsubmit="submitLogin(event)">
+      <label for="passcodeInput">Passcode</label>
+      <input id="passcodeInput" type="password" placeholder="Enter business passcode" required autofocus />
+      <button type="submit">Open My Dashboard</button>
+    </form>
+    <div id="errBox" class="error"></div>
+  </div>
+
+  <script>
+    const match = window.location.pathname.match(/^\/b\/([^/]+)\/login/);
+    const bizId = match ? decodeURIComponent(match[1]) : "";
+
+    (async () => {
+      if (!bizId) return;
+      try {
+        const res = await fetch(`/api/businesses/${encodeURIComponent(bizId)}/public-info`);
+        const data = await res.json();
+        if (data.ok && data.business) {
+          document.title = `${data.business.name} — Login`;
+          document.getElementById("bizHeading").textContent = data.business.name;
+          document.getElementById("bizTypeBadge").textContent = (data.business.businessType || "Workspace").toUpperCase();
+        }
+      } catch {}
+    })();
+
+    async function submitLogin(e) {
+      e.preventDefault();
+      const errBox = document.getElementById("errBox");
+      errBox.style.display = "none";
+      const passcode = document.getElementById("passcodeInput").value;
+      try {
+        const res = await fetch(`/api/auth/business/${encodeURIComponent(bizId)}/login`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ passcode })
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || "Login failed");
+        window.location.href = `/b/${encodeURIComponent(bizId)}`;
+      } catch (err) {
+        errBox.textContent = err.message;
+        errBox.style.display = "block";
+      }
+    }
+  </script>
+</body>
+</html>
