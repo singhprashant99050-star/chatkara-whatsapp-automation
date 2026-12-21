@@ -111,6 +111,7 @@ class WhatsAppService {
     this.phoneLocks = new Map();
     this.inFlightPhones = new Set();
     this.savedContacts = new Map();
+    this.recentMediaReplies = new Map();
     this.contactsPersistTimer = null;
   }
 
@@ -528,7 +529,15 @@ class WhatsAppService {
     const bizName = settings.restaurantName || "Business";
 
     if (!body) {
+      if (!settings.autoReplyEnabled) return;
       if (hasAnyMedia(msg.message)) {
+        const prevMediaAt = this.recentMediaReplies.get(phone) || 0;
+        if (Date.now() - prevMediaAt < 30000) return;
+        this.recentMediaReplies.set(phone, Date.now());
+        if (this.recentMediaReplies.size > 500) {
+          const oldest = this.recentMediaReplies.keys().next().value;
+          this.recentMediaReplies.delete(oldest);
+        }
         const mediaReply =
           settings.botMode === "personal"
             ? "Got it! Please drop a text message so I can reply properly 😊"
