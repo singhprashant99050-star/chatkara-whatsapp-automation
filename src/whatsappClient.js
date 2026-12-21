@@ -664,7 +664,7 @@ class WhatsAppService {
       latestCustomer.awaitingLanguageSelection = false;
     }
 
-    const { reply, engine, sendMenuPdf, pdfPath } = await generateHumanReply({
+    const { reply, engine, sendMenuPdf, pdfPath, offerImages } = await generateHumanReply({
       phone,
       customerName: latestCustomer?.name,
       userMessage,
@@ -676,6 +676,8 @@ class WhatsAppService {
         caption: reply,
         fileName: "Chatkara_Menu.pdf"
       });
+    } else if (Array.isArray(offerImages) && offerImages.length > 0) {
+      await this.sendOfferWithPhotos(chatId, reply, offerImages);
     } else {
       await this.sendDirect(chatId, reply);
     }
@@ -741,16 +743,19 @@ class WhatsAppService {
     const targetChatId = normalizeJid(customer.chatId || phone);
     updateCustomerFields(phone, { lastOwnerReplyAt: null, chatId: targetChatId });
 
-    const { reply, engine, sendMenuPdf, pdfPath } = await generateHumanReply({
+    const { reply, engine, sendMenuPdf, pdfPath, offerImages } = await generateHumanReply({
       phone,
       customerName: customer.name,
-      userMessage: lastMsg.text
+      userMessage: lastMsg.text,
+      preferredLanguage: customer.preferredLanguage || ""
     });
     if (sendMenuPdf && pdfPath) {
       await this.sendDocument(targetChatId, pdfPath, {
         caption: reply,
         fileName: "Chatkara_Menu.pdf"
       });
+    } else if (Array.isArray(offerImages) && offerImages.length > 0) {
+      await this.sendOfferWithPhotos(targetChatId, reply, offerImages);
     } else {
       await this.sendDirect(targetChatId, reply);
     }
@@ -798,7 +803,40 @@ class WhatsAppService {
     }
   }
 
-  enqueueMessage({ phone, chatId: explicitChatId, text, reason = "automation", onSent, onError }) {
+  async sendOfferWithPhotos(chatId, captionText, images = []) {
+    if (!this.client || this.status !== "ready") {
+      throw new Error("WhatsApp is not connected yet");
+    }
+    const buffers = [];
+    for (const item of (Array.isArray(images) ? images : []).slice(0, 4)) {
+      const raw = typeof item === "string" ? item : String(item?.dataUrl || "");
+      const m = raw.match(/^data:image\/[a-zA-Z0-9+.-]+;base64,(.+)$/i);
+      if (m && m[1]) {
+        buffers.push(Buffer.from(m[1], "base64"));
+      }
+    }
+    if (buffers.length === 0) {
+      return this.sendDirect(chatId, captionText);
+    }
+
+    const targetJid = normalizeJid(chatId);
+    const sendKey = `${targetJid}::${captionText}`;
+    this.pendingBotSends.add(sendKey);
+    try {
+      await this.client.sendMessage(targetJid, {
+        image: buffers[0],
+        caption: captionText
+      });
+      for (let i = 1; i < buffers.length; i += 1) {
+        await wait(350);
+        await this.client.sendMessage(targetJid, { image: buffers[i] });
+      }
+    } finally {
+      setTimeout(() => this.pendingBotSends.delete(sendKey), 4000);
+    }
+  }
+
+  enqueueMessage({ phone, chatId: explicitChatId, text, images = [], reason = "automation", onSent, onError }) {
     const customer = findCustomer(phone);
     const targetJid = normalizeJid(explicitChatId || customer?.chatId || phone);
     if (!targetJid || !text) return false;
@@ -806,6 +844,7 @@ class WhatsAppService {
       phone: normalizePhone(phone),
       chatId: targetJid,
       text,
+      images: Array.isArray(images) ? images.slice(0, 4) : [],
       reason,
       onSent,
       onError
@@ -830,7 +869,11 @@ class WhatsAppService {
             continue;
           }
 
-          await this.sendDirect(job.chatId, job.text);
+          if (Array.isArray(job.images) && job.images.length > 0) {
+            await this.sendOfferWithPhotos(job.chatId, job.text, job.images);
+          } else {
+            await this.sendDirect(job.chatId, job.text);
+          }
           if (typeof job.onSent === "function") {
             await job.onSent();
           }
