@@ -110,10 +110,7 @@ function buildSystemPrompt(customerName, userMessage, history = [], preferredLan
 }
 
 async function callGeminiModel({ apiKey, model, systemPrompt, history, userMessage }) {
-  const activeModel =
-    !model || model === "gemini-3.8-flash" || model === "gemini-3.5-flash-lite"
-      ? "gemini-2.5-flash-lite"
-      : model;
+  const activeModel = model || "gemini-3.8-flash";
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
     activeModel
   )}:generateContent?key=${encodeURIComponent(apiKey)}`;
@@ -171,10 +168,10 @@ async function callGeminiModel({ apiKey, model, systemPrompt, history, userMessa
 
 async function callGeminiFree({ apiKey, model, systemPrompt, history, userMessage }) {
   const candidates = [];
-  for (const m of [model, "gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.0-flash"]) {
+  for (const m of ["gemini-3.8-flash", model, "gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-3.5-flash-lite"]) {
     if (m && !candidates.includes(m)) candidates.push(m);
   }
-  let lastErr = null;
+  const errors = [];
   for (const candidate of candidates) {
     try {
       return await callGeminiModel({
@@ -185,13 +182,13 @@ async function callGeminiFree({ apiKey, model, systemPrompt, history, userMessag
         userMessage
       });
     } catch (err) {
-      lastErr = err;
+      errors.push(`${candidate}:${err.status || "err"}`);
       if (![400, 404, 429, 500, 503].includes(err.status)) {
         throw err;
       }
     }
   }
-  throw lastErr || new Error("All Gemini models failed");
+  throw new Error(`Gemini failed [${errors.join(", ")}]`);
 }
 
 async function callGroqFree({ apiKey, model, systemPrompt, history, userMessage }) {
