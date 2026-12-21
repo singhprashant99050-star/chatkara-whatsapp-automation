@@ -39,8 +39,8 @@ function indexContactRecord(map, c) {
   return changed;
 }
 
-function loadContactsMapFromDisk(fileName, targetMap) {
-  const filePath = path.join(DATA_DIR, fileName);
+function loadContactsMapFromDisk(fileName, targetMap, dataDir = DATA_DIR) {
+  const filePath = path.join(dataDir, fileName);
   if (!fs.existsSync(filePath)) return;
   try {
     const raw = JSON.parse(fs.readFileSync(filePath, "utf8"));
@@ -56,16 +56,16 @@ function loadContactsMapFromDisk(fileName, targetMap) {
   }
 }
 
-function persistContactsMap(fileName, map) {
-  if (!fs.existsSync(DATA_DIR)) {
-    fs.mkdirSync(DATA_DIR, { recursive: true });
+function persistContactsMap(fileName, map, dataDir = DATA_DIR, cloudNamespace = "") {
+  if (!fs.existsSync(dataDir)) {
+    fs.mkdirSync(dataDir, { recursive: true });
   }
   const obj = Object.fromEntries(map.entries());
-  const filePath = path.join(DATA_DIR, fileName);
+  const filePath = path.join(dataDir, fileName);
   const tmpPath = `${filePath}.tmp`;
   fs.writeFileSync(tmpPath, JSON.stringify(obj), "utf8");
   fs.renameSync(tmpPath, filePath);
-  cloudStore.saveDataJson(fileName, obj);
+  cloudStore.saveDataJson(fileName, obj, cloudNamespace);
 }
 
 async function resolveLidPhone(sock, jid) {
