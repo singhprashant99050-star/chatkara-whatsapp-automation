@@ -296,13 +296,14 @@
 <body>
   <header class="topbar">
     <div>
-      <h1 class="brand-title">CHATKARA — WhatsApp Operations</h1>
-      <p class="brand-sub">Customer Capture • Auto Google Review • Offer Broadcast • Month-End Reminders</p>
+      <h1 id="headerBrandTitle" class="brand-title">CHATKARA — WhatsApp Operations</h1>
+      <p id="headerBrandSub" class="brand-sub">Customer Capture • Auto Google Review • Offer Broadcast • Month-End Reminders</p>
     </div>
     <div class="header-controls">
+      <a id="businessesNavLink" href="/businesses" class="checkin-link">🏢 Businesses</a>
       <span id="cloudPill" class="status-pill">Checking storage...</span>
       <button type="button" id="headerBotToggleBtn" class="status-pill ready" style="cursor:pointer;">Chatbot: ON</button>
-      <a href="/checkin" target="_blank" class="checkin-link">Table Check-In ↗</a>
+      <a id="checkinNavLink" href="/checkin" target="_blank" class="checkin-link">Table Check-In ↗</a>
       <span id="waStatusPill" class="status-pill">Connecting...</span>
       <button type="button" id="lockSiteBtn" class="outline" style="padding:6px 12px; font-size:12px;">🔒 Lock</button>
     </div>
@@ -416,11 +417,33 @@
           <button type="button" id="chatTestBtn">Test Reply</button>
         </div>
         <div class="chat-box" id="chatTestOutput">Reply will appear here...</div>
+        <div id="tenantCatalogBox" style="display:none; margin-top:16px; border-top:1px solid var(--border); padding-top:14px;">
+          <strong style="font-size:13px;">Business Menu / Services Catalog</strong>
+          <p style="font-size:12px; color:var(--muted); margin:4px 0 8px;">Add items/prices (1 per line: <code>Item Name - ₹250</code>) and optionally upload a PDF brochure/menu.</p>
+          <textarea id="catalogTextInput" placeholder="Haircut - ₹250&#10;Gold Facial - ₹999&#10;Category: Packages&#10;Bridal Package - ₹4999"></textarea>
+          <div class="row-actions" style="margin-top:8px;">
+            <button type="button" id="saveCatalogBtn">Save Items</button>
+            <input id="catalogPdfInput" type="file" accept="application/pdf" style="max-width:210px; font-size:12px;" />
+          </div>
+          <div class="msg" id="catalogMsg"></div>
+        </div>
       </div>
 
       <div class="card">
-        <h2>6. Settings &amp; Dashboard Password</h2>
+        <h2 id="settingsHeading">6. Settings &amp; Dashboard Password</h2>
         <form id="settingsForm">
+          <div id="tenantIdentityFields" style="display:none;">
+            <label for="setBizName">Business Name</label>
+            <input id="setBizName" type="text" />
+            <label for="setBizLocation">Address / Google Maps URL</label>
+            <input id="setBizLocation" type="text" />
+            <label for="setBizPhone">Contact Number</label>
+            <input id="setBizPhone" type="text" />
+            <label for="setBizHours">Opening Hours</label>
+            <input id="setBizHours" type="text" />
+            <label for="setCustomWelcome">Custom First Welcome Message (Optional, supports {{name}} &amp; {{business}})</label>
+            <textarea id="setCustomWelcome" style="min-height:64px;" placeholder="Leave blank for smart auto-welcome"></textarea>
+          </div>
           <label for="setAutoReply">Chatbot Auto-Reply (ON / OFF)</label>
           <select id="setAutoReply">
             <option value="true">ON — Reply automatically to customers</option>
@@ -428,8 +451,10 @@
           </select>
           <label for="setReviewUrl">Google Review Link</label>
           <input id="setReviewUrl" type="url" placeholder="https://g.page/r/.../review" />
-          <label for="setDashboardPassword">Change Website Lock Password (Optional)</label>
-          <input id="setDashboardPassword" type="password" placeholder="Enter new password to change" />
+          <div id="masterPasswordRow">
+            <label for="setDashboardPassword">Change Website Lock Password (Optional)</label>
+            <input id="setDashboardPassword" type="password" placeholder="Enter new password to change" />
+          </div>
           <label for="setAiProvider">AI Model Provider</label>
           <select id="setAiProvider">
             <option value="gemini">Google Gemini (Free Tier)</option>
@@ -483,6 +508,29 @@
   </main>
 
   <script>
+    const BIZ_MATCH = window.location.pathname.match(/^\/b\/([^/]+)(?:\/|$)/);
+    const BIZ_ID = BIZ_MATCH ? decodeURIComponent(BIZ_MATCH[1]) : "";
+    const API_BASE = BIZ_ID ? `/api/businesses/${encodeURIComponent(BIZ_ID)}` : "/api";
+    const LOGIN_URL = BIZ_ID ? `/b/${encodeURIComponent(BIZ_ID)}/login` : "/login";
+
+    if (BIZ_ID) {
+      const bizNav = document.getElementById("businessesNavLink");
+      if (bizNav) bizNav.style.display = "none";
+      const checkinNav = document.getElementById("checkinNavLink");
+      if (checkinNav) {
+        checkinNav.href = `/b/${encodeURIComponent(BIZ_ID)}/checkin`;
+        checkinNav.textContent = "Customer Check-In ↗";
+      }
+      const tenantCat = document.getElementById("tenantCatalogBox");
+      if (tenantCat) tenantCat.style.display = "block";
+      const idFields = document.getElementById("tenantIdentityFields");
+      if (idFields) idFields.style.display = "block";
+      const passRow = document.getElementById("masterPasswordRow");
+      if (passRow) passRow.style.display = "none";
+      const setHead = document.getElementById("settingsHeading");
+      if (setHead) setHead.textContent = "6. Business Profile & Settings";
+    }
+
     function esc(v) {
       return String(v ?? "")
         .replace(/&/g, "&amp;")
@@ -491,13 +539,20 @@
         .replace(/"/g, "&quot;");
     }
 
+    function resolveEndpoint(url) {
+      if (url.startsWith("/api/auth/")) return url;
+      if (url.startsWith("/api/")) return API_BASE + url.slice(4);
+      if (url === "/api") return API_BASE;
+      return url;
+    }
+
     async function api(url, options = {}) {
-      const res = await fetch(url, {
+      const res = await fetch(resolveEndpoint(url), {
         headers: { "Content-Type": "application/json" },
         ...options
       });
-      if (res.status === 401) {
-        window.location.href = "/login";
+      if (res.status === 401 || res.status === 403) {
+        window.location.href = LOGIN_URL;
         throw new Error("Authentication required");
       }
       const data = await res.json();
@@ -532,6 +587,12 @@
 
         const wa = statusRes.whatsapp;
         if (wa.status !== "ready") nextPollMs = 1500;
+
+        if (statusRes.businessName && BIZ_ID) {
+          document.title = `${statusRes.businessName} — WhatsApp Automation`;
+          const brandEl = document.getElementById("headerBrandTitle");
+          if (brandEl) brandEl.textContent = `${statusRes.businessName} — WhatsApp Operations`;
+        }
 
         const pill = document.getElementById("waStatusPill");
         pill.className = `status-pill ${wa.status === "ready" ? "ready" : wa.status === "qr" || wa.status === "authenticated" ? "qr" : wa.status === "error" ? "error" : ""}`;
@@ -636,7 +697,7 @@
 
     document.getElementById("lockSiteBtn").addEventListener("click", async () => {
       await fetch("/api/auth/logout", { method: "POST" });
-      window.location.href = "/login";
+      window.location.href = LOGIN_URL;
     });
 
     document.getElementById("getPairingCodeBtn").addEventListener("click", async () => {
@@ -681,6 +742,19 @@
       document.getElementById("setAiProvider").value = settings.aiProvider || "gemini";
       document.getElementById("setGeminiKey").value = settings.geminiApiKey || "";
       document.getElementById("setGroqKey").value = settings.groqApiKey || "";
+      if (BIZ_ID) {
+        document.getElementById("setBizName").value = settings.restaurantName || "";
+        document.getElementById("setBizLocation").value = settings.restaurantLocation || "";
+        document.getElementById("setBizPhone").value = settings.restaurantPhone || "";
+        document.getElementById("setBizHours").value = settings.restaurantHours || "";
+        document.getElementById("setCustomWelcome").value = settings.customWelcomeMessage || "";
+        try {
+          const cat = await api("/api/catalog");
+          if (Array.isArray(cat.previewLines) && cat.previewLines.length) {
+            document.getElementById("catalogTextInput").value = cat.previewLines.join("\n");
+          }
+        } catch {}
+      }
     }
 
     document.getElementById("headerBotToggleBtn").addEventListener("click", async () => {
@@ -937,11 +1011,55 @@
           method: "POST",
           body: JSON.stringify({ message: text })
         });
-        out.textContent = `${res.reply}\n\n[Engine: ${res.engine}]`;
+        out.textContent = `${res.reply}\n\n[Engine: ${res.engine}${res.aiError ? " | Note: " + res.aiError : ""}]`;
       } catch (err) {
         out.textContent = `Error: ${err.message}`;
       }
     });
+
+    if (BIZ_ID) {
+      document.getElementById("saveCatalogBtn").addEventListener("click", async () => {
+        const msg = document.getElementById("catalogMsg");
+        try {
+          const res = await api("/api/catalog", {
+            method: "POST",
+            body: JSON.stringify({ text: document.getElementById("catalogTextInput").value })
+          });
+          msg.className = "msg ok";
+          msg.textContent = `Saved ${res.totalDishes} item(s) to catalog!`;
+          loadDashboard();
+        } catch (err) {
+          msg.className = "msg err";
+          msg.textContent = err.message;
+        }
+      });
+
+      document.getElementById("catalogPdfInput").addEventListener("change", (e) => {
+        const file = e.target.files?.[0];
+        if (!file) return;
+        const msg = document.getElementById("catalogMsg");
+        if (file.size > 3 * 1024 * 1024) {
+          msg.className = "msg err";
+          msg.textContent = "PDF must be under 3 MB.";
+          return;
+        }
+        const reader = new FileReader();
+        reader.onload = async () => {
+          try {
+            const res = await api("/api/catalog/pdf", {
+              method: "POST",
+              body: JSON.stringify({ base64: reader.result })
+            });
+            msg.className = "msg ok";
+            msg.textContent = `Uploaded PDF brochure (${Math.round(res.size / 1024)} KB)!`;
+          } catch (err) {
+            msg.className = "msg err";
+            msg.textContent = err.message;
+          }
+        };
+        reader.readAsDataURL(file);
+      });
+    }
 
     document.getElementById("settingsForm").addEventListener("submit", async (e) => {
       e.preventDefault();
@@ -954,18 +1072,24 @@
           geminiApiKey: document.getElementById("setGeminiKey").value,
           groqApiKey: document.getElementById("setGroqKey").value
         };
-        const newPass = document.getElementById("setDashboardPassword").value.trim();
-        if (newPass) payload.dashboardPassword = newPass;
+        if (BIZ_ID) {
+          payload.restaurantName = document.getElementById("setBizName").value.trim();
+          payload.restaurantLocation = document.getElementById("setBizLocation").value.trim();
+          payload.restaurantPhone = document.getElementById("setBizPhone").value.trim();
+          payload.restaurantHours = document.getElementById("setBizHours").value.trim();
+          payload.customWelcomeMessage = document.getElementById("setCustomWelcome").value;
+        } else {
+          const newPass = document.getElementById("setDashboardPassword").value.trim();
+          if (newPass) payload.dashboardPassword = newPass;
+        }
 
         await api("/api/settings", {
           method: "POST",
           body: JSON.stringify(payload)
         });
-        document.getElementById("setDashboardPassword").value = "";
+        if (!BIZ_ID) document.getElementById("setDashboardPassword").value = "";
         msg.className = "msg ok";
-        msg.textContent = newPass
-          ? "Settings and new dashboard password saved!"
-          : "Settings saved!";
+        msg.textContent = "Settings saved!";
         loadDashboard();
       } catch (err) {
         msg.className = "msg err";
