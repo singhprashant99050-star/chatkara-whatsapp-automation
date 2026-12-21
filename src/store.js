@@ -182,13 +182,31 @@ function listOffers() {
   return readJson(OFFERS_FILE, []);
 }
 
-function createOffer({ title, message, validUntil }) {
+function sanitizeOfferImages(rawImages) {
+  if (!Array.isArray(rawImages)) return [];
+  const out = [];
+  for (const item of rawImages.slice(0, 4)) {
+    const dataUrl = typeof item === "string" ? item : String(item?.dataUrl || "");
+    if (!/^data:image\/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$/i.test(dataUrl)) {
+      continue;
+    }
+    if (dataUrl.length > 2 * 1024 * 1024) continue;
+    out.push({
+      dataUrl,
+      fileName: typeof item === "object" ? String(item.fileName || `offer_${out.length + 1}.jpg`).slice(0, 120) : `offer_${out.length + 1}.jpg`
+    });
+  }
+  return out;
+}
+
+function createOffer({ title, message, validUntil, images = [] }) {
   const offers = listOffers();
   const offer = {
     id: `offer_${Date.now()}`,
     title: String(title || "Special Offer").trim(),
     message: String(message || "").trim(),
     validUntil: validUntil || "",
+    images: sanitizeOfferImages(images),
     active: true,
     createdAt: new Date().toISOString(),
     sentCount: 0
@@ -202,9 +220,21 @@ function updateOffer(id, patch) {
   const offers = listOffers();
   const idx = offers.findIndex((o) => o.id === id);
   if (idx === -1) return null;
-  offers[idx] = { ...offers[idx], ...patch };
+  const nextPatch = { ...(patch || {}) };
+  if (Array.isArray(nextPatch.images)) {
+    nextPatch.images = sanitizeOfferImages(nextPatch.images);
+  }
+  offers[idx] = { ...offers[idx], ...nextPatch };
   writeJson(OFFERS_FILE, offers);
   return offers[idx];
+}
+
+function deleteOffer(id) {
+  const offers = listOffers();
+  const next = offers.filter((o) => o.id !== id);
+  if (next.length === offers.length) return false;
+  writeJson(OFFERS_FILE, next);
+  return true;
 }
 
 function getActiveOffer() {
@@ -258,6 +288,7 @@ module.exports = {
   listOffers,
   createOffer,
   updateOffer,
+  deleteOffer,
   getActiveOffer,
   getConversation,
   appendConversation,
