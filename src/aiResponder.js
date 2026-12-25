@@ -9,6 +9,7 @@ function createAiResponder({
 } = {}) {
   const { getActiveOffer, getConversation, findCustomer } = store;
   const {
+    loadMenu,
     searchMenu,
     getMenuSummary,
     getMenuPdfPath,
@@ -59,10 +60,118 @@ function wasNameUsedRecently(customerName, history = []) {
   });
 }
 
+const NON_DISH_QUERY_WORDS = new Set([
+  "the", "and", "for", "with", "from", "this", "that", "these", "those",
+  "what", "where", "when", "why", "who", "how", "which", "are", "was", "were",
+  "will", "would", "can", "could", "should", "have", "has", "had", "you", "your",
+  "yours", "our", "ours", "located", "location", "address", "place", "timing",
+  "timings", "hours", "open", "close", "today", "tonight", "tomorrow", "now",
+  "here", "there", "please", "pls", "plz", "restaurant", "chatkara", "hotel",
+  "food", "dish", "dishes", "item", "items", "menu", "want", "need", "like",
+  "give", "send", "show", "tell", "know", "about", "some", "any", "yes", "nope",
+  "nahi", "nhi", "haan", "han", "hanji", "ok", "okay", "thanks", "thank", "bye",
+  "sir", "madam", "maam", "bro", "bhai", "bhaiya", "dost", "hai", "hain", "kya",
+  "kaun", "kon", "kahan", "kaha", "kab", "kaise", "kyu", "kyun", "mein", "par",
+  "liye", "wala", "wali", "wale", "yahan", "yaha", "wahan", "abhi", "mil",
+  "raha", "rahi", "rahe", "milta", "milti", "milega", "milegi", "chahiye",
+  "batao", "batayein", "bhejo", "dikhao", "khana", "khane", "peena", "pine",
+  "karo", "karna", "karein", "dena", "lena", "hoga", "hum", "aap", "tum",
+  "main", "mujhe", "humein", "price", "prices", "rate", "rates", "cost",
+  "kitna", "kitne", "available", "serve", "sell", "order", "book", "table",
+  "pack", "parcel", "delivery", "takeaway", "plate", "half", "full", "piece",
+  "pieces", "pcs", "offer", "offers", "discount", "deal", "combo", "review",
+  "phone", "number", "call", "contact", "banao", "banate", "rakhte", "veg",
+  "non", "nonveg", "best", "special", "famous", "recommend", "suggest",
+  "family", "party", "birthday", "anniversary", "kuch", "aur", "ek", "do"
+]);
+
+function looksLikeItemRequest(userMessage) {
+  return /(chahiye|milega|milegi|milta|milti|hai\s*kya|h\s*kya|available|do\s+you\s+(have|serve|sell)|want|need|order|bhejo|bhej\s*do|pack|parcel|plate|price|rate|cost|kitna|kitne|चाहिए|मिलेगा|मिलेगी|है\s*क्या|मिलता)/i.test(
+    String(userMessage || "")
+  );
+}
+
+function getUnmatchedMenuTokens(userMessage) {
+  const catalog = typeof loadMenu === "function" ? loadMenu() : { items: [] };
+  const items = Array.isArray(catalog?.items) ? catalog.items : [];
+  if (!items.length) return [];
+
+  const q = String(userMessage || "")
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}\s]+/gu, " ")
+    .trim();
+  const tokens = q
+    .split(/\s+/)
+    .filter((t) => /^[a-z0-9]{3,}$/i.test(t) && !NON_DISH_QUERY_WORDS.has(t));
+  if (!tokens.length) return [];
+
+  const fullHaystack = items
+    .map((it) => `${it.name || ""} ${it.desc || ""} ${it.category || ""}`)
+    .join(" ")
+    .toLowerCase();
+
+  return tokens.filter((tok) => {
+    const stem = tok.endsWith("s") && tok.length >= 4 ? tok.slice(0, -1) : tok;
+    const re = new RegExp(`(?:^|[^a-z0-9])(?:${tok}|${stem})(?:s|es)?(?:$|[^a-z0-9])`, "i");
+    return !re.test(fullHaystack);
+  });
+}
+
+function buildDirectFactReply(userMessage, settings, lang) {
+  const text = String(userMessage || "").toLowerCase().trim();
+  if (!text) return null;
+  if (/(book|table|reserv|order|delivery|parcel|menu|offer|combo|टेबल|बुक|ऑफर|मेन्यू|मेनू)/i.test(text)) {
+    return null;
+  }
+
+  const asksLocation = /(located|location|address|where\b|kahan|kaha|pata|kidhar|map|rasta|direction|jagah|कहाँ|पता|लोकेशन)/i.test(
+    text
+  );
+  const asksTiming = /(time|timing|timings|open|close|hours|kab\s*khul|kab\s*band|kitne\s*baje\s*(khul|band)|समय|खुला)/i.test(
+    text
+  );
+  const asksPhone = /(phone|mobile|helpline|contact|call\s*(number|kar|karein|karen)|phone\s*number|contact\s*number|फोन|फ़ोन|संपर्क\s*नंबर)/i.test(
+    text
+  );
+
+  if (asksLocation && !asksTiming && !asksPhone) {
+    if (lang === "hindi") {
+      return `📍 *${settings.restaurantName}* का पता: ${settings.restaurantLocation}`;
+    }
+    if (lang === "english") {
+      return `📍 *${settings.restaurantName}*'s address: ${settings.restaurantLocation}`;
+    }
+    return `📍 *${settings.restaurantName}* ka address: ${settings.restaurantLocation}`;
+  }
+
+  if (asksTiming && !asksLocation && !asksPhone) {
+    if (lang === "hindi") {
+      return `🕒 *${settings.restaurantName}* का समय: ${settings.restaurantHours}`;
+    }
+    if (lang === "english") {
+      return `🕒 *${settings.restaurantName}*'s timings: ${settings.restaurantHours}`;
+    }
+    return `🕒 *${settings.restaurantName}* ka timing: ${settings.restaurantHours}`;
+  }
+
+  if (asksPhone && !asksLocation && !asksTiming) {
+    if (lang === "hindi") {
+      return `📞 *${settings.restaurantName}* का फ़ोन नंबर: *${settings.restaurantPhone}*`;
+    }
+    if (lang === "english") {
+      return `📞 *${settings.restaurantName}*'s contact number: *${settings.restaurantPhone}*`;
+    }
+    return `📞 *${settings.restaurantName}* ka contact number: *${settings.restaurantPhone}*`;
+  }
+
+  return null;
+}
+
 function buildSystemPrompt(customerName, userMessage, history = [], preferredLanguage = "") {
   const settings = getSettings();
   const summary = getMenuSummary();
   const matches = searchMenu(userMessage, 8);
+  const unmatchedTokens = getUnmatchedMenuTokens(userMessage);
   const activeOffer = getActiveOffer();
   const targetLang = resolveReplyLanguage(userMessage, preferredLanguage);
   const isRealName = Boolean(
@@ -75,12 +184,21 @@ function buildSystemPrompt(customerName, userMessage, history = [], preferredLan
       : `6. Address the customer naturally as "${customerName}" once if helpful, and avoid repeating their name.`;
 
   const bizType = settings.businessType || "restaurant";
-  const matchedText =
-    matches.length > 0
-      ? matches
-          .map((d) => `- ${d.name}${d.type ? ` (${d.type === "veg" ? "Veg" : "Non-Veg"})` : ""}${d.price ? ` — ${d.price}` : ""}`)
-          .join("\n")
-      : "No exact catalog item matched; answer the customer's actual question accurately without pushing random items.";
+  let matchedText = "";
+  if (matches.length > 0 && unmatchedTokens.length === 0) {
+    matchedText = matches
+      .map((d) => `- ${d.name}${d.type ? ` (${d.type === "veg" ? "Veg" : "Non-Veg"})` : ""}${d.price ? ` — ${d.price}` : ""}`)
+      .join("\n");
+  } else if (unmatchedTokens.length > 0 && looksLikeItemRequest(userMessage)) {
+    matchedText = `REQUESTED ITEM NOT IN MENU (${unmatchedTokens.join(", ")}). Clearly say this item is NOT available on ${settings.restaurantName}'s menu.`;
+  } else if (matches.length > 0) {
+    matchedText = matches
+      .map((d) => `- ${d.name}${d.type ? ` (${d.type === "veg" ? "Veg" : "Non-Veg"})` : ""}${d.price ? ` — ${d.price}` : ""}`)
+      .join("\n");
+  } else {
+    matchedText =
+      `NO matching item found in the menu/catalog. If the customer asked for any dish, drink, or item not listed here, clearly say it is NOT available on our menu.`;
+  }
 
   const offerText = activeOffer
     ? `Active Offer: "${activeOffer.title}" — ${activeOffer.message}`
@@ -101,8 +219,8 @@ function buildSystemPrompt(customerName, userMessage, history = [], preferredLan
     `Catalog/Menu (${summary.totalDishes} items):\n${matchedText}\n${offerText}`,
     `Strict Rules:`,
     languageRule,
-    `2. Carefully understand and accurately answer what the customer actually asked (location/address, timings, menu/catalog/services, offers, price, booking/appointment). If they ask who you are ("who is this" / "tum kaun ho"), introduce yourself simply as the AI Assistant for ${settings.restaurantName}.`,
-    `3. NEVER push or force random items or offers unless the customer asked about offers or recommendations. If they already selected an offer or item, confirm that choice politely.`,
+    `2. Answer ONLY what the customer specifically asked — never add extra unrequested details. If they ask for address, give ONLY the address; if they ask for timing, give ONLY the timing; if they ask for phone, give ONLY the phone number. If they ask who you are, introduce yourself briefly as ${settings.restaurantName}'s AI Assistant.`,
+    `3. If the customer asks for a food item or dish that is NOT in the menu/catalog above, clearly and politely tell them it is NOT available on our menu (e.g. "Yeh hamare menu mein nahi hai" / "यह हमारे मेन्यू में नहीं है" / "Sorry, this item is not available on our menu"). NEVER push random items or offers unless asked.`,
     `4. Keep every reply short and crisp: 1-2 brief sentences (under 28 words total). NEVER repeat upsell lines or tell them "reply Menu to see menu".`,
     `5. Quote only items & prices from the list above. NEVER say owner/manager will reply—handle every question directly yourself.`,
     nameLine
@@ -470,34 +588,9 @@ function buildLocalMenuReply(customerName, userMessage, history = [], preferredL
     return `Haan ji! Batayein aaj *${settings.restaurantName}* se kya order karna ya table book karna pasand karenge? 😊`;
   }
 
-  if (/(located|location|address|where\b|kahan|kaha|pata|kidhar|map|rasta|direction|jagah|कहाँ|पता|लोकेशन)/i.test(text)) {
-    if (lang === "hindi") {
-      return `📍 *${settings.restaurantName}* का पता: ${settings.restaurantLocation}।\n🕒 समय: ${settings.restaurantHours} | 📞 ${settings.restaurantPhone}`;
-    }
-    if (lang === "english") {
-      return `📍 *${settings.restaurantName}* is located at ${settings.restaurantLocation}.\n🕒 Open daily: ${settings.restaurantHours} | 📞 ${settings.restaurantPhone}`;
-    }
-    return `📍 *${settings.restaurantName}* ka address hai: ${settings.restaurantLocation}.\n🕒 Timing: ${settings.restaurantHours} | 📞 ${settings.restaurantPhone}`;
-  }
-
-  if (/(time|timing|open|close|hours|kab\s*khul|kab\s*band|समय|खुला)/i.test(text)) {
-    if (lang === "hindi") {
-      return `🕒 *${settings.restaurantName}* रोज़ ${settings.restaurantHours} खुला रहता है (${settings.restaurantLocation})। बताइए कैसे मदद करूँ?`;
-    }
-    if (lang === "english") {
-      return `🕒 *${settings.restaurantName}* is open daily ${settings.restaurantHours} at ${settings.restaurantLocation}. How may I assist you?`;
-    }
-    return `🕒 *${settings.restaurantName}* roz ${settings.restaurantHours} khula rehta hai (${settings.restaurantLocation}). Batayein kaise madad karoon?`;
-  }
-
-  if (/(phone|number|call|contact|नंबर|कॉल)/i.test(text)) {
-    if (lang === "hindi") {
-      return `📞 *${settings.restaurantName}* का संपर्क नंबर है *${settings.restaurantPhone}* (समय: ${settings.restaurantHours})।`;
-    }
-    if (lang === "english") {
-      return `📞 You can reach *${settings.restaurantName}* at *${settings.restaurantPhone}* (${settings.restaurantHours}).`;
-    }
-    return `📞 *${settings.restaurantName}* ka contact number hai *${settings.restaurantPhone}* (${settings.restaurantHours}).`;
+  const directFact = buildDirectFactReply(userMessage, settings, lang);
+  if (directFact) {
+    return directFact;
   }
 
   if (/(book|table|reserv|seat|टेबल|बुक)/i.test(text)) {
@@ -542,6 +635,16 @@ function buildLocalMenuReply(customerName, userMessage, history = [], preferredL
   }
 
   const matches = searchMenu(userMessage, 1);
+  const unmatchedTokens = getUnmatchedMenuTokens(userMessage);
+  if ((matches.length === 0 || unmatchedTokens.length > 0) && looksLikeItemRequest(userMessage)) {
+    if (lang === "hindi") {
+      return `माफ़ कीजिए, यह हमारे *${settings.restaurantName}* मेन्यू में नहीं है।`;
+    }
+    if (lang === "english") {
+      return `Sorry, that item is not available on *${settings.restaurantName}*'s menu.`;
+    }
+    return `Sorry ji, yeh hamare *${settings.restaurantName}* menu mein nahi hai.`;
+  }
   if (matches.length > 0 && text.split(/\s+/).length <= 5) {
     const d = matches[0];
     if (lang === "hindi") return `जी, *${d.name}* (${d.price}) उपलब्ध है! बताइए ऑर्डर में जोड़ें या कुछ और जानकारी चाहिए?`;
@@ -638,7 +741,11 @@ async function generateHumanReply({ phone, customerName, userMessage, preferredL
     };
   }
 
-  const filtered = findFilteredMenuRequest(userMessage);
+  const unmatchedTokens = getUnmatchedMenuTokens(userMessage);
+  const filtered =
+    unmatchedTokens.length > 0 && looksLikeItemRequest(userMessage)
+      ? null
+      : findFilteredMenuRequest(userMessage);
   if (filtered) {
     return {
       reply: formatFilteredMenuReply(filtered, lang, settings.restaurantName),
@@ -663,6 +770,16 @@ async function generateHumanReply({ phone, customerName, userMessage, preferredL
       offerImages: Array.isArray(activeOffer.images) ? activeOffer.images.slice(0, 4) : []
     };
   }
+
+  const directFact = buildDirectFactReply(userMessage, settings, lang);
+  if (directFact) {
+    return {
+      reply: directFact,
+      engine: "direct-fact",
+      sendMenuPdf: false
+    };
+  }
+
   const systemPrompt = buildSystemPrompt(customerName, userMessage, history, activeLangPref);
   let lastAiError = "";
 

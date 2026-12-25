@@ -523,9 +523,17 @@ class WhatsAppService {
       : "";
     const rawNumber = String(msg.key?.remoteJidAlt || lidPhone || remoteJid).replace(/@.*/, "");
     const phone = this.store.normalizePhone(rawNumber) || rawNumber;
+    const settings = this.getSettings();
+    if (
+      defaultConfig.isPhoneBlocked(phone, settings) ||
+      defaultConfig.isPhoneBlocked(rawNumber, settings) ||
+      defaultConfig.isPhoneBlocked(lidPhone, settings)
+    ) {
+      this.recentUnreplied.delete(phone);
+      return;
+    }
     const resolved = this.resolveContactName(msg, phone, remoteJid, lidPhone);
     const displayName = resolved.name;
-    const settings = this.getSettings();
     const bizName = settings.restaurantName || "Business";
 
     if (!body) {
@@ -741,6 +749,7 @@ class WhatsAppService {
     const replied = [];
     for (const item of unread) {
       if (!item.lastMessage) continue;
+      if (defaultConfig.isPhoneBlocked(item.phone, settings)) continue;
       if (this.inFlightPhones.has(item.phone)) continue;
       const atMs = item.at ? new Date(item.at).getTime() : 0;
       if (atMs && Date.now() - atMs < 15000) continue;
@@ -770,6 +779,9 @@ class WhatsAppService {
       throw new Error("WhatsApp is not connected yet");
     }
     const phone = this.store.normalizePhone(rawPhone);
+    if (defaultConfig.isPhoneBlocked(phone, this.getSettings())) {
+      throw new Error("This number is in your permanent Do-Not-Chat blocklist.");
+    }
     const customer = this.store.findCustomer(phone);
     if (!customer) throw new Error("Customer not found");
 
@@ -875,6 +887,9 @@ class WhatsAppService {
   }
 
   enqueueMessage({ phone, chatId: explicitChatId, text, images = [], reason = "automation", onSent, onError }) {
+    if (defaultConfig.isPhoneBlocked(phone, this.getSettings())) {
+      return false;
+    }
     const customer = this.store.findCustomer(phone);
     const targetJid = normalizeJid(explicitChatId || customer?.chatId || phone, this.store.normalizePhone);
     if (!targetJid || !text) return false;
@@ -902,6 +917,10 @@ class WhatsAppService {
         const job = this.queue.shift();
         try {
           const customer = this.store.findCustomer(job.phone);
+          if (defaultConfig.isPhoneBlocked(job.phone, this.getSettings())) {
+            if (typeof job.onError === "function") await job.onError(new Error("Blocked number"));
+            continue;
+          }
           if (customer?.optedOut) {
             if (typeof job.onError === "function") await job.onError(new Error("Opted out"));
             continue;

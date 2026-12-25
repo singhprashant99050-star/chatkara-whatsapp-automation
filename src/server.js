@@ -1,7 +1,7 @@
 const path = require("path");
 const express = require("express");
 const QRCode = require("qrcode");
-const { PORT, DATA_DIR, getSettings, updateSettings } = require("./config");
+const { PORT, DATA_DIR, getSettings, updateSettings, normalizeBlockedNumbers } = require("./config");
 const cloudStore = require("./cloudStore");
 const mainStore = require("./store");
 const mainMenuLoader = require("./menuLoader");
@@ -376,6 +376,14 @@ function createTenantApiRouter(getContextFn) {
     const body = { ...(req.body || {}) };
     if (body.geminiApiKey === "***configured***") delete body.geminiApiKey;
     if (body.groqApiKey === "***configured***") delete body.groqApiKey;
+    if (body.blockedNumbers !== undefined) {
+      const cc = body.defaultCountryCode || ctx.getSettings().defaultCountryCode || "91";
+      try {
+        body.blockedNumbers = normalizeBlockedNumbers(body.blockedNumbers, cc, { strict: true });
+      } catch (err) {
+        return res.status(400).json({ ok: false, error: err.message });
+      }
+    }
     if (ctx.isTenant) {
       delete body.dashboardPassword;
       delete body.isBusinessTenant;
