@@ -356,8 +356,31 @@
           <input id="visitName" type="text" placeholder="e.g. Rahul Sharma" required />
           <label for="visitPhone">WhatsApp Number</label>
           <input id="visitPhone" type="tel" placeholder="e.g. 9876543210" required />
-          <label for="visitDelay">Send Google Review message after (minutes)</label>
-          <input id="visitDelay" type="number" min="0" value="5" />
+          <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px;">
+            <div>
+              <label for="visitBirthday">Birthday (Optional)</label>
+              <input id="visitBirthday" type="date" />
+            </div>
+            <div>
+              <label for="visitAnniversary">Anniversary (Optional)</label>
+              <input id="visitAnniversary" type="date" />
+            </div>
+          </div>
+          <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px;">
+            <div>
+              <label for="visitDiet">Food Preference</label>
+              <select id="visitDiet">
+                <option value="">Any / Unknown</option>
+                <option value="veg">Veg</option>
+                <option value="nonveg">Non-Veg</option>
+                <option value="both">Both</option>
+              </select>
+            </div>
+            <div>
+              <label for="visitDelay">Review after (mins)</label>
+              <input id="visitDelay" type="number" min="0" value="5" />
+            </div>
+          </div>
           <div class="row-actions">
             <button type="submit">Save Visit</button>
             <button type="button" class="secondary" id="sendReviewNowBtn">Save &amp; Send Review Now</button>
@@ -377,6 +400,14 @@
           <textarea id="offerMsg" placeholder="Get 20% off all Biryani & Thali orders this weekend!" required></textarea>
           <label for="offerValid">Valid Until (Optional)</label>
           <input id="offerValid" type="text" placeholder="e.g. Until Sunday 11 PM" />
+          <label for="offerSegment">Target Audience Segment</label>
+          <select id="offerSegment">
+            <option value="all">All Active Customers</option>
+            <option value="veg">Veg Lovers Only</option>
+            <option value="nonveg">Non-Veg Lovers Only</option>
+            <option value="vip">VIP Repeat Guests (3+ Visits)</option>
+            <option value="inactive">Inactive This Month</option>
+          </select>
           <label for="offerPhotosInput">Offer Photos (Optional — up to 4 photos)</label>
           <div class="offer-photo-drop">
             <input id="offerPhotosInput" type="file" accept="image/*" multiple />
@@ -384,7 +415,7 @@
             <div id="offerPhotosPreview" class="offer-photo-grid"></div>
           </div>
           <div class="row-actions">
-            <button type="submit">Save &amp; Broadcast to All</button>
+            <button type="submit">Save &amp; Broadcast</button>
             <button type="button" class="outline" id="saveOfferOnlyBtn">Save Only</button>
           </div>
           <div class="msg" id="offerStatusMsg"></div>
@@ -393,15 +424,25 @@
       </div>
 
       <div class="card">
-        <h2>4. Month-End Reminders (Inactive Customers)</h2>
+        <h2>4. Automated Campaigns, Birthdays &amp; Insights</h2>
         <p style="font-size:12px; color:var(--muted); margin-top:0;">
-          Automatically sends a reminder at 11:00 AM on the last day of each month to customers who haven't visited this month.
+          Auto-runs daily at 10:00 AM (Birthday/Anniversary wishes &amp; 24h follow-ups) and month-end at 11:00 AM.
         </p>
+        <div id="insightsBadges" style="display:flex; flex-wrap:wrap; gap:6px; margin-bottom:10px; font-size:12px;"></div>
+        <div id="topDishesBox" style="font-size:12px; color:var(--muted); margin-bottom:10px;"></div>
         <div class="row-actions">
-          <button type="button" class="outline" id="previewMonthEndBtn">Preview List</button>
-          <button type="button" id="sendMonthEndBtn">Send Reminders Now</button>
+          <button type="button" class="outline" id="previewCelebrationsBtn">Preview Birthdays/Anniv</button>
+          <button type="button" class="secondary" id="sendCelebrationsBtn">Send Wishes Now</button>
         </div>
-        <div class="chat-box" id="monthEndPreviewBox">Click Preview List to inspect inactive customers...</div>
+        <div class="row-actions">
+          <button type="button" class="outline" id="previewFollowupsBtn">Preview 24h Leads</button>
+          <button type="button" class="secondary" id="sendFollowupsBtn">Send Follow-ups</button>
+        </div>
+        <div class="row-actions">
+          <button type="button" class="outline" id="previewMonthEndBtn">Preview Month-End</button>
+          <button type="button" id="sendMonthEndBtn">Send Month-End Now</button>
+        </div>
+        <div class="chat-box" id="monthEndPreviewBox">Click any Preview button above to inspect upcoming wishes, leads, or inactive customers...</div>
       </div>
     </section>
 
@@ -449,6 +490,38 @@
             <option value="true">ON — Reply automatically to customers</option>
             <option value="false">OFF — Auto-reply disabled</option>
           </select>
+          <label for="setBlockedNumbers">Blocked Numbers — Never Chat (<span id="blockedCountLabel">0 / 20</span>, paste comma or newline separated)</label>
+          <textarea id="setBlockedNumbers" style="min-height:68px;" placeholder="Paste up to 20 numbers (e.g. 9431305529, 7979068193)"></textarea>
+          <label for="setOwnerAlertPhone">Owner Alert WhatsApp Number (Instant Booking / Low Rating Alerts)</label>
+          <input id="setOwnerAlertPhone" type="tel" placeholder="e.g. 9308753934" />
+          <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px;">
+            <div>
+              <label for="setSmartReviewGate">Smart Review Filter</label>
+              <select id="setSmartReviewGate">
+                <option value="true">ON — Ask 1-5★ first (4-5★ → Google Link)</option>
+                <option value="false">OFF — Direct Google Review Link</option>
+              </select>
+            </div>
+            <div>
+              <label for="setInquiryFollowup">24h Lead Follow-up</label>
+              <select id="setInquiryFollowup">
+                <option value="true">ON — Send 1 gentle comeback</option>
+                <option value="false">OFF</option>
+              </select>
+            </div>
+          </div>
+          <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px;">
+            <div>
+              <label for="setCelebrationDays">Birthday/Anniv Advance Days</label>
+              <input id="setCelebrationDays" type="number" min="0" max="14" value="3" />
+            </div>
+            <div>
+              <label for="setLoyaltyEvery">Loyalty Reward Every N Visits</label>
+              <input id="setLoyaltyEvery" type="number" min="0" max="50" value="5" />
+            </div>
+          </div>
+          <label for="setMissedCallKey">Missed-Call Webhook Secret Key (Optional)</label>
+          <input id="setMissedCallKey" type="text" placeholder="Set secret key for POST /api/webhooks/missed-call" />
           <label for="setReviewUrl">Google Review Link</label>
           <input id="setReviewUrl" type="url" placeholder="https://g.page/r/.../review" />
           <div id="masterPasswordRow">
@@ -484,6 +557,8 @@
               <th>Name</th>
               <th>WhatsApp Number</th>
               <th>Visits</th>
+              <th>Birthday / Anniv</th>
+              <th>Pref / Rating</th>
               <th>Last Visit</th>
               <th>Google Review</th>
               <th>Month Reminder</th>
@@ -657,15 +732,37 @@
         document.getElementById("checkinQrImg").src = qrRes.qrDataUrl;
         document.getElementById("checkinUrlText").textContent = qrRes.checkinUrl;
 
+        const insightsEl = document.getElementById("insightsBadges");
+        const topDishesEl = document.getElementById("topDishesBox");
+        if (insightsEl && statusRes.analytics) {
+          const seg = statusRes.analytics.segments || {};
+          insightsEl.innerHTML = [
+            `<span class="badge green">Veg: ${seg.veg || 0}</span>`,
+            `<span class="badge orange">Non-Veg: ${seg.nonveg || 0}</span>`,
+            `<span class="badge">VIP (3+): ${seg.vip || 0}</span>`,
+            `<span class="badge">🎂 B'day: ${seg.withBirthday || 0}</span>`,
+            `<span class="badge">💐 Anniv: ${seg.withAnniversary || 0}</span>`,
+            seg.avgRating ? `<span class="badge green">⭐ Avg: ${seg.avgRating}/5 (${seg.ratedCount})</span>` : ""
+          ].filter(Boolean).join("");
+        }
+        if (topDishesEl && statusRes.analytics) {
+          const top = statusRes.analytics.topDishes || [];
+          topDishesEl.innerHTML = top.length
+            ? `<strong>Top Asked Dishes:</strong> ${top.map((d) => `${esc(d.name)} (${d.count})`).join(" • ")}`
+            : `<strong>Top Asked Dishes:</strong> Will populate automatically as customers chat.`;
+        }
+
         const tbody = document.getElementById("customersTableBody");
         tbody.innerHTML = custRes.customers.length
           ? custRes.customers
               .map(
                 (c) => `
               <tr>
-                <td>${esc(c.name)}</td>
+                <td>${esc(c.name)} ${(c.visitCount || 0) >= 3 ? '<span class="badge green">VIP</span>' : ""}</td>
                 <td>+${esc(c.phone)}</td>
                 <td>${c.visitCount || 0}</td>
+                <td>${c.birthday ? `🎂 ${esc(c.birthday)}` : ""}${c.birthday && c.anniversary ? "<br>" : ""}${c.anniversary ? `💐 ${esc(c.anniversary)}` : ""}${!c.birthday && !c.anniversary ? "—" : ""}</td>
+                <td>${c.dietPreference ? `<span class="badge">${esc(c.dietPreference)}</span>` : "—"}${c.rating ? ` <span class="badge green">${c.rating}★</span>` : ""}</td>
                 <td>${esc(fmtDate(c.lastVisitAt))}</td>
                 <td>${
                   c.reviewSentAt
@@ -678,7 +775,7 @@
               </tr>`
               )
               .join("")
-          : '<tr><td colspan="6" style="color:var(--muted);">No customers saved yet.</td></tr>';
+          : '<tr><td colspan="8" style="color:var(--muted);">No customers saved yet.</td></tr>';
 
         const logsBody = document.getElementById("logsTableBody");
         logsBody.innerHTML = logsRes.logs
@@ -738,6 +835,16 @@
     async function loadSettings() {
       const { settings } = await api("/api/settings");
       document.getElementById("setAutoReply").value = String(settings.autoReplyEnabled !== false);
+      document.getElementById("setBlockedNumbers").value = Array.isArray(settings.blockedNumbers)
+        ? settings.blockedNumbers.join(", ")
+        : "";
+      updateBlockedCountLabel();
+      document.getElementById("setOwnerAlertPhone").value = settings.ownerAlertPhone || "";
+      document.getElementById("setSmartReviewGate").value = String(settings.smartReviewGateEnabled !== false);
+      document.getElementById("setInquiryFollowup").value = String(settings.inquiryFollowupEnabled !== false);
+      document.getElementById("setCelebrationDays").value = String(settings.celebrationAdvanceDays ?? 3);
+      document.getElementById("setLoyaltyEvery").value = String(settings.loyaltyMilestoneEvery ?? 5);
+      document.getElementById("setMissedCallKey").value = settings.missedCallWebhookKey || "";
       document.getElementById("setReviewUrl").value = settings.googleReviewUrl || "";
       document.getElementById("setAiProvider").value = settings.aiProvider || "gemini";
       document.getElementById("setGeminiKey").value = settings.geminiApiKey || "";
@@ -778,7 +885,10 @@
           body: JSON.stringify({
             name: document.getElementById("visitName").value,
             phone: document.getElementById("visitPhone").value,
-            delayMinutes: Number(document.getElementById("visitDelay").value || 30),
+            birthday: document.getElementById("visitBirthday").value,
+            anniversary: document.getElementById("visitAnniversary").value,
+            dietPreference: document.getElementById("visitDiet").value,
+            delayMinutes: Number(document.getElementById("visitDelay").value || 5),
             sendReviewNow
           })
         });
@@ -922,9 +1032,13 @@
     async function broadcastSavedOffer(id) {
       const msg = document.getElementById("offerStatusMsg");
       try {
-        const res = await api(`/api/offers/${encodeURIComponent(id)}/broadcast`, { method: "POST" });
+        const segment = document.getElementById("offerSegment")?.value || "all";
+        const res = await api(`/api/offers/${encodeURIComponent(id)}/broadcast`, {
+          method: "POST",
+          body: JSON.stringify({ segment })
+        });
         msg.className = "msg ok";
-        msg.textContent = `Broadcast queued for ${res.queued || 0} customer(s)!`;
+        msg.textContent = `Broadcast [${segment}] queued for ${res.queued || 0} customer(s)!`;
         loadDashboard();
       } catch (err) {
         msg.className = "msg err";
@@ -951,19 +1065,21 @@
       const msg = document.getElementById("offerStatusMsg");
       msg.className = "msg";
       try {
+        const segment = document.getElementById("offerSegment")?.value || "all";
         const res = await api("/api/offers", {
           method: "POST",
           body: JSON.stringify({
             title: document.getElementById("offerTitle").value,
             message: document.getElementById("offerMsg").value,
             validUntil: document.getElementById("offerValid").value,
+            segment,
             images: selectedOfferImages,
             sendNow
           })
         });
         msg.className = "msg ok";
         msg.textContent = sendNow
-          ? `Offer saved (${selectedOfferImages.length} photo(s)) & queued for ${res.broadcast?.queued || 0} customer(s)!`
+          ? `Offer saved (${selectedOfferImages.length} photo(s)) & queued [${segment}] for ${res.broadcast?.queued || 0} customer(s)!`
           : `Offer saved (${selectedOfferImages.length} photo(s)).`;
         document.getElementById("offerForm").reset();
         selectedOfferImages = [];
@@ -980,6 +1096,46 @@
       submitOffer(true);
     });
     document.getElementById("saveOfferOnlyBtn").addEventListener("click", () => submitOffer(false));
+
+    document.getElementById("previewCelebrationsBtn").addEventListener("click", async () => {
+      const box = document.getElementById("monthEndPreviewBox");
+      const res = await api("/api/celebrations/preview");
+      box.textContent = res.count
+        ? `Upcoming within ${res.advanceDays} day(s): ${res.count} wish(es):\n` +
+          res.celebrations.map((c) => `• ${c.name} (+${c.phone}) — ${c.kind} in ${c.daysUntil} day(s) [${c.mmdd}]`).join("\n")
+        : `No Birthdays or Anniversaries due in the next ${res.advanceDays} day(s).`;
+    });
+
+    document.getElementById("sendCelebrationsBtn").addEventListener("click", async () => {
+      const box = document.getElementById("monthEndPreviewBox");
+      try {
+        const res = await api("/api/celebrations/send", { method: "POST" });
+        box.textContent = `Queued ${res.queued || 0} advance Birthday/Anniversary wish(es)!`;
+        loadDashboard();
+      } catch (err) {
+        box.textContent = err.message;
+      }
+    });
+
+    document.getElementById("previewFollowupsBtn").addEventListener("click", async () => {
+      const box = document.getElementById("monthEndPreviewBox");
+      const res = await api("/api/followups/preview");
+      box.textContent = res.count
+        ? `${res.count} inquiry lead(s) ready for 24h follow-up:\n` +
+          res.leads.map((c) => `• ${c.name} (+${c.phone})`).join("\n")
+        : `No pending 24h inquiry leads right now.`;
+    });
+
+    document.getElementById("sendFollowupsBtn").addEventListener("click", async () => {
+      const box = document.getElementById("monthEndPreviewBox");
+      try {
+        const res = await api("/api/followups/send", { method: "POST" });
+        box.textContent = `Queued ${res.queued || 0} smart inquiry follow-up(s)!`;
+        loadDashboard();
+      } catch (err) {
+        box.textContent = err.message;
+      }
+    });
 
     document.getElementById("previewMonthEndBtn").addEventListener("click", async () => {
       const box = document.getElementById("monthEndPreviewBox");
@@ -1061,12 +1217,51 @@
       });
     }
 
+    function parseBlockedListPreview(raw) {
+      const out = [];
+      const seen = new Set();
+      for (const part of String(raw || "").split(/[\n,;]+/)) {
+        const digits = part.replace(/\D/g, "");
+        if (digits.length < 7) continue;
+        const norm = digits.length === 10 ? `91${digits}` : digits.startsWith("0") && digits.length === 11 ? `91${digits.slice(1)}` : digits;
+        if (!seen.has(norm)) {
+          seen.add(norm);
+          out.push(norm);
+        }
+      }
+      return out;
+    }
+
+    function updateBlockedCountLabel() {
+      const el = document.getElementById("blockedCountLabel");
+      const box = document.getElementById("setBlockedNumbers");
+      if (!el || !box) return;
+      const count = parseBlockedListPreview(box.value).length;
+      el.textContent = `${count} / 20`;
+      el.style.color = count > 20 ? "#f87171" : "";
+    }
+
+    document.getElementById("setBlockedNumbers").addEventListener("input", updateBlockedCountLabel);
+
     document.getElementById("settingsForm").addEventListener("submit", async (e) => {
       e.preventDefault();
       const msg = document.getElementById("settingsMsg");
       try {
+        const blockedList = parseBlockedListPreview(document.getElementById("setBlockedNumbers").value);
+        if (blockedList.length > 20) {
+          msg.className = "msg err";
+          msg.textContent = `Maximum 20 blocked numbers allowed (currently ${blockedList.length}).`;
+          return;
+        }
         const payload = {
           autoReplyEnabled: document.getElementById("setAutoReply").value === "true",
+          blockedNumbers: document.getElementById("setBlockedNumbers").value,
+          ownerAlertPhone: document.getElementById("setOwnerAlertPhone").value.trim(),
+          smartReviewGateEnabled: document.getElementById("setSmartReviewGate").value === "true",
+          inquiryFollowupEnabled: document.getElementById("setInquiryFollowup").value === "true",
+          celebrationAdvanceDays: Number(document.getElementById("setCelebrationDays").value || 3),
+          loyaltyMilestoneEvery: Number(document.getElementById("setLoyaltyEvery").value || 5),
+          missedCallWebhookKey: document.getElementById("setMissedCallKey").value.trim(),
           googleReviewUrl: document.getElementById("setReviewUrl").value,
           aiProvider: document.getElementById("setAiProvider").value,
           geminiApiKey: document.getElementById("setGeminiKey").value,

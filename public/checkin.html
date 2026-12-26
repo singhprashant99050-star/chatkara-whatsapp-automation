@@ -47,7 +47,7 @@
     h1 { margin: 0 0 6px; font-size: 22px; color: var(--text); }
     p { margin: 0 0 18px; color: var(--muted); font-size: 13px; }
     label { display: block; font-size: 12px; font-weight: 600; color: #cbd5e1; margin: 12px 0 5px; }
-    input {
+    input, select {
       width: 100%;
       padding: 10px 12px;
       background: var(--surface-2);
@@ -57,7 +57,15 @@
       font-size: 14px;
       outline: none;
     }
-    input:focus { border-color: var(--sky); }
+    input:focus, select:focus { border-color: var(--sky); }
+    .two-col {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+    }
+    @media (max-width: 460px) {
+      .two-col { grid-template-columns: 1fr; }
+    }
     button {
       width: 100%;
       margin-top: 18px;
@@ -94,6 +102,25 @@
       <input id="custName" type="text" placeholder="Enter your name" required />
       <label for="custPhone">WhatsApp Mobile Number</label>
       <input id="custPhone" type="tel" placeholder="10-digit mobile number" required />
+      <div class="two-col">
+        <div>
+          <label for="custBirthday">Birthday (Optional — for VIP treat!)</label>
+          <input id="custBirthday" type="date" />
+        </div>
+        <div>
+          <label for="custAnniversary">Anniversary (Optional)</label>
+          <input id="custAnniversary" type="date" />
+        </div>
+      </div>
+      <div id="dietPrefWrap">
+        <label for="custDiet">Food Preference (Optional)</label>
+        <select id="custDiet">
+          <option value="">Any / No Preference</option>
+          <option value="veg">🟢 Pure Veg</option>
+          <option value="nonveg">🔴 Non-Veg</option>
+          <option value="both">🍽️ Both Veg &amp; Non-Veg</option>
+        </select>
+      </div>
       <button type="submit">Complete Check-In</button>
     </form>
     <div id="doneBox" class="done"></div>
@@ -114,6 +141,10 @@
             if (data.business.location) {
               document.getElementById("bizSub").textContent = `${data.business.location} — Check in for updates & offers on WhatsApp.`;
             }
+            if (data.business.businessType && !/restaurant|cafe|food|dining|kitchen|hotel/i.test(data.business.businessType)) {
+              const dietWrap = document.getElementById("dietPrefWrap");
+              if (dietWrap) dietWrap.style.display = "none";
+            }
           }
         })
         .catch(() => {});
@@ -123,10 +154,13 @@
       e.preventDefault();
       const name = document.getElementById("custName").value;
       const phone = document.getElementById("custPhone").value;
+      const birthday = document.getElementById("custBirthday").value;
+      const anniversary = document.getElementById("custAnniversary").value;
+      const dietPreference = document.getElementById("custDiet").value;
       const res = await fetch(visitsApi, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name, phone, source: "table-qr" })
+        body: JSON.stringify({ name, phone, birthday, anniversary, dietPreference, source: "table-qr" })
       });
       const data = await res.json();
       const done = document.getElementById("doneBox");
