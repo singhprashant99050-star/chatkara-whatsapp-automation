@@ -648,6 +648,46 @@ class WhatsAppService {
   async deliverAutoReply({ chatId, customer, phone, userMessage }) {
     const WELCOME_VERSION = 5;
     const latestCustomer = this.store.findCustomer(phone) || customer;
+
+    if (
+      latestCustomer?.awaitingReviewRating &&
+      typeof this.aiResponder.parseReviewRating === "function"
+    ) {
+      const rating = this.aiResponder.parseReviewRating(userMessage);
+      if (rating !== null) {
+        const settings = this.getSettings();
+        this.store.updateCustomerFields(phone, {
+          rating,
+          feedbackAt: new Date().toISOString(),
+          awaitingReviewRating: false,
+          awaitingLanguageSelection: false
+        });
+        latestCustomer.awaitingReviewRating = false;
+        const displayName =
+          latestCustomer?.name && latestCustomer.name !== "Guest" ? latestCustomer.name : "Friend";
+        let ratingReply = "";
+        if (rating >= 4) {
+          const reviewUrl = String(settings.googleReviewUrl || "").trim();
+          ratingReply =
+            `Thank you so much for the *${rating}★* rating, ${displayName}! 🙏❤️\n\n` +
+            `We'd love it if you could share this quick review on Google too:\n${reviewUrl}`;
+        } else {
+          ratingReply =
+            `Thank you for your honest *${rating}★* feedback, ${displayName}. 🙏 ` +
+            `We've alerted our manager right away so we can make your next experience much better!`;
+          this.notifyOwner(
+            "Low Rating Alert",
+            `⚠️ *${displayName}* (+${phone}) gave a *${rating}/5★* rating after visiting *${settings.restaurantName}*. Please follow up!`
+          );
+        }
+        await this.sendDirect(chatId, ratingReply);
+        this.store.appendConversation(phone, "assistant", ratingReply);
+        return { reply: ratingReply, engine: `smart-review-${rating}star` };
+      }
+      this.store.updateCustomerFields(phone, { awaitingReviewRating: false });
+      latestCustomer.awaitingReviewRating = false;
+    }
+
     const needsWelcome =
       !latestCustomer?.welcomeSentAt ||
       Number(latestCustomer?.welcomeVersion || 0) < WELCOME_VERSION;
@@ -709,12 +749,29 @@ class WhatsAppService {
       latestCustomer.awaitingLanguageSelection = false;
     }
 
-    const { reply, engine, sendMenuPdf, pdfPath, offerImages } = await this.aiResponder.generateHumanReply({
-      phone,
-      customerName: latestCustomer?.name,
-      userMessage,
-      preferredLanguage: latestCustomer?.preferredLanguage || ""
-    });
+    const { reply, engine, sendMenuPdf, pdfPath, offerImages, bookingConfirmed, selectedOffer } =
+      await this.aiResponder.generateHumanReply({
+        phone,
+        customerName: latestCustomer?.name,
+        userMessage,
+        preferredLanguage: latestCustomer?.preferredLanguage || ""
+      });
+
+    if (bookingConfirmed) {
+      const guestName =
+        latestCustomer?.name && latestCustomer.name !== "Guest" ? latestCustomer.name : "Customer";
+      this.notifyOwner(
+        "New Table Booking",
+        `🍽️ *New Table Booking Alert*\nCustomer: *${guestName}* (+${phone})\nDetails: ${userMessage}`
+      );
+    } else if (selectedOffer) {
+      const guestName =
+        latestCustomer?.name && latestCustomer.name !== "Guest" ? latestCustomer.name : "Customer";
+      this.notifyOwner(
+        "Offer Selection",
+        `🎁 *Offer/Combo Pick Alert*\nCustomer: *${guestName}* (+${phone})\nSelected: *${selectedOffer}*`
+      );
+    }
 
     const menuFileName = `${String(this.getSettings().restaurantName || "Menu").replace(/[^a-z0-9]+/gi, "_")}_Menu.pdf`;
     if (sendMenuPdf && pdfPath) {
@@ -817,6 +874,21 @@ class WhatsAppService {
 
   async ensureHealthyConnection() {
     return Boolean(this.client && this.status === "ready");
+  }
+
+  notifyOwner(title, message) {
+    const settings = this.getSettings();
+    const rawOwner = String(settings.ownerAlertPhone || "").trim();
+    if (!rawOwner || !message) return false;
+    const ownerPhone = this.store.normalizePhone(rawOwner);
+    if (!ownerPhone || defaultConfig.isPhoneBlocked(ownerPhone, settings)) return false;
+    if (this.status !== "ready") return false;
+    this.enqueueMessage({
+      phone: ownerPhone,
+      text: message,
+      reason: `Owner Alert (${title || "Update"})`
+    });
+    return true;
   }
 
   async sendDirect(chatId, text) {

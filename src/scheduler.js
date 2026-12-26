@@ -8,6 +8,9 @@ function createScheduler({ getSettings = defaultGetSettings, store = defaultStor
     listCustomers,
     getDueReviewCustomers,
     getInactiveCustomersForMonth,
+    getCustomersBySegment,
+    getUpcomingCelebrations,
+    getInquiryFollowupCandidates,
     getMonthKey,
     listOffers,
     getActiveOffer,
@@ -25,6 +28,46 @@ function createScheduler({ getSettings = defaultGetSettings, store = defaultStor
       .replaceAll("{name}", displayName)
       .replaceAll("{restaurant}", settings.restaurantName)
       .replaceAll("{reviewUrl}", reviewUrl);
+  }
+
+  function renderSmartReviewPrompt(customer) {
+    const settings = getSettings();
+    const displayName =
+      customer.name && customer.name !== "Guest" ? customer.name : "Friend";
+    return (
+      `Hi ${displayName}! 😊 Thank you for visiting *${settings.restaurantName}*!\n\n` +
+      `How was your experience today? Simply reply with a rating *1 to 5* ⭐ (5 = Loved it!).`
+    );
+  }
+
+  function formatDaysText(daysUntil) {
+    if (daysUntil === 0) return "today";
+    if (daysUntil === 1) return "tomorrow";
+    return `in ${daysUntil} days`;
+  }
+
+  function renderCelebrationMessage(customer, kind, daysUntil) {
+    const settings = getSettings();
+    const displayName =
+      customer.name && customer.name !== "Guest" ? customer.name : "Friend";
+    const tpl =
+      kind === "anniversary"
+        ? settings.anniversaryAdvanceMessageTemplate
+        : settings.birthdayAdvanceMessageTemplate;
+    return String(tpl || "")
+      .replaceAll("{name}", displayName)
+      .replaceAll("{restaurant}", settings.restaurantName)
+      .replaceAll("{daysText}", formatDaysText(daysUntil));
+  }
+
+  function renderLoyaltyMessage(customer) {
+    const settings = getSettings();
+    const displayName =
+      customer.name && customer.name !== "Guest" ? customer.name : "Friend";
+    return String(settings.loyaltyRewardMessageTemplate || "")
+      .replaceAll("{name}", displayName)
+      .replaceAll("{restaurant}", settings.restaurantName)
+      .replaceAll("{visits}", String(customer.visitCount || 5));
   }
 
   function renderOfferMessage(customer, offer) {
@@ -56,6 +99,8 @@ function createScheduler({ getSettings = defaultGetSettings, store = defaultStor
   function processDueReviews() {
     if (whatsapp.getStatus().status !== "ready") return 0;
 
+    const settings = getSettings();
+    const useSmartGate = settings.smartReviewGateEnabled !== false;
     const due = getDueReviewCustomers(new Date());
     let queued = 0;
 
@@ -63,14 +108,18 @@ function createScheduler({ getSettings = defaultGetSettings, store = defaultStor
       if (pendingReviewPhones.has(customer.phone)) continue;
       pendingReviewPhones.add(customer.phone);
 
-      const text = renderReviewMessage(customer);
+      const text = useSmartGate ? renderSmartReviewPrompt(customer) : renderReviewMessage(customer);
       whatsapp.enqueueMessage({
         phone: customer.phone,
         text,
-        reason: "Google Review Notification",
+        reason: useSmartGate ? "Smart Review Rating Check" : "Google Review Notification",
         onSent: () => {
           pendingReviewPhones.delete(customer.phone);
-          updateCustomerFields(customer.phone, { reviewSentAt: new Date().toISOString() });
+          updateCustomerFields(customer.phone, {
+            reviewSentAt: new Date().toISOString(),
+            awaitingReviewRating: useSmartGate,
+            awaitingLanguageSelection: false
+          });
         },
         onError: () => {
           pendingReviewPhones.delete(customer.phone);
@@ -80,21 +129,149 @@ function createScheduler({ getSettings = defaultGetSettings, store = defaultStor
     }
 
     if (queued > 0) {
-      addLog("review", `Queued ${queued} Google Review notification(s)`);
+      addLog("review", `Queued ${queued} ${useSmartGate ? "Smart Review check-in" : "Google Review notification"}(s)`);
     }
     return queued;
   }
 
-  function broadcastOfferToAll(offerId) {
+  function processLoyaltyReward(customer) {
+    if (!customer || customer.optedOut) return false;
+    const settings = getSettings();
+    const every = Number(settings.loyaltyMilestoneEvery ?? 5);
+    if (!every || every <= 0) return false;
+    const visits = Number(customer.visitCount || 0);
+    if (visits <= 0 || visits % every !== 0) return false;
+    if (Number(customer.lastLoyaltyVisitMilestone || 0) >= visits) return false;
+    if (whatsapp.getStatus().status !== "ready") return false;
+
+    const text = renderLoyaltyMessage(customer);
+    const queued = whatsapp.enqueueMessage({
+      phone: customer.phone,
+      chatId: customer.chatId || undefined,
+      text,
+      reason: `Loyalty Milestone (${visits} visits)`,
+      onSent: () => {
+        updateCustomerFields(customer.phone, { lastLoyaltyVisitMilestone: visits });
+      }
+    });
+    if (queued) {
+      addLog("loyalty", `Queued ${visits}-visit VIP Loyalty Reward for ${customer.name} (${customer.phone})`);
+    }
+    return queued;
+  }
+
+  function processUpcomingCelebrations({ dryRun = false } = {}) {
+    const settings = getSettings();
+    const advanceDays = Number(settings.celebrationAdvanceDays ?? 3);
+    const targets =
+      typeof getUpcomingCelebrations === "function"
+        ? getUpcomingCelebrations(advanceDays, new Date())
+        : [];
+
+    if (dryRun) {
+      return {
+        advanceDays,
+        count: targets.length,
+        celebrations: targets.map((t) => ({
+          phone: t.customer.phone,
+          name: t.customer.name,
+          kind: t.kind,
+          daysUntil: t.daysUntil,
+          mmdd: t.mmdd
+        }))
+      };
+    }
+
+    if (whatsapp.getStatus().status !== "ready") {
+      throw new Error("Please scan WhatsApp QR code first before sending Birthday/Anniversary wishes.");
+    }
+
+    let queued = 0;
+    for (const item of targets) {
+      const { customer, kind, daysUntil, targetYear } = item;
+      const text = renderCelebrationMessage(customer, kind, daysUntil);
+      const patch =
+        kind === "anniversary"
+          ? { lastAnniversaryWishYear: targetYear }
+          : { lastBirthdayWishYear: targetYear };
+      updateCustomerFields(customer.phone, patch);
+      whatsapp.enqueueMessage({
+        phone: customer.phone,
+        chatId: customer.chatId || undefined,
+        text,
+        reason: `Advance ${kind === "anniversary" ? "Anniversary" : "Birthday"} Wish`
+      });
+      queued += 1;
+    }
+
+    if (queued > 0) {
+      addLog("celebration", `Queued ${queued} advance Birthday/Anniversary wish(es)`);
+    }
+    return { advanceDays, queued };
+  }
+
+  function processInquiryFollowups({ dryRun = false } = {}) {
+    const settings = getSettings();
+    if (settings.inquiryFollowupEnabled === false && !dryRun) {
+      return { queued: 0, disabled: true };
+    }
+    const candidates =
+      typeof getInquiryFollowupCandidates === "function"
+        ? getInquiryFollowupCandidates(new Date())
+        : [];
+
+    if (dryRun) {
+      return {
+        count: candidates.length,
+        leads: candidates.map((c) => ({
+          phone: c.phone,
+          name: c.name,
+          lastMessageAt: c.lastMessageAt
+        }))
+      };
+    }
+
+    if (whatsapp.getStatus().status !== "ready") {
+      throw new Error("Please scan WhatsApp QR code first before sending inquiry follow-ups.");
+    }
+
+    const activeOffer = getActiveOffer();
+    const offerLine = activeOffer
+      ? `\n\n🎁 Today's special: *${activeOffer.title}* — ${activeOffer.message}`
+      : "";
+    let queued = 0;
+    for (const c of candidates) {
+      const displayName = c.name && c.name !== "Guest" ? c.name : "Friend";
+      const text =
+        `Hi ${displayName}! 😊 Hope you're doing great! Whenever you're craving fresh, delicious food, we'd love to host you at *${settings.restaurantName}*!${offerLine}\n\nReply here anytime for our menu or table booking. 🍽️`;
+      updateCustomerFields(c.phone, { followupSentAt: new Date().toISOString() });
+      whatsapp.enqueueMessage({
+        phone: c.phone,
+        chatId: c.chatId || undefined,
+        text,
+        reason: "Inquiry Follow-Up"
+      });
+      queued += 1;
+    }
+
+    if (queued > 0) {
+      addLog("followup", `Queued ${queued} smart inquiry follow-up(s)`);
+    }
+    return { queued };
+  }
+
+  function broadcastOfferToAll(offerId, segment = "all") {
     const offer = listOffers().find((o) => o.id === offerId);
     if (!offer) throw new Error("Offer not found");
     if (whatsapp.getStatus().status !== "ready") {
       throw new Error("Please scan WhatsApp QR code first before broadcasting.");
     }
 
-    const customers = listCustomers().filter(
-      (c) => !c.optedOut && c.lastOfferIdSent !== offer.id
-    );
+    const pool =
+      typeof getCustomersBySegment === "function"
+        ? getCustomersBySegment(segment, new Date())
+        : listCustomers().filter((c) => !c.optedOut);
+    const customers = pool.filter((c) => c.lastOfferIdSent !== offer.id);
 
     const offerImages = Array.isArray(offer.images) ? offer.images.slice(0, 4) : [];
     let queued = 0;
@@ -114,8 +291,8 @@ function createScheduler({ getSettings = defaultGetSettings, store = defaultStor
       queued += 1;
     }
 
-    addLog("offer", `Queued offer "${offer.title}" for ${queued} customer(s)`);
-    return { queued, totalCustomers: customers.length };
+    addLog("offer", `Queued offer "${offer.title}" [${segment}] for ${queued} customer(s)`);
+    return { queued, totalCustomers: customers.length, segment };
   }
 
   function runMonthEndReminders({ dryRun = false } = {}) {
@@ -172,6 +349,18 @@ function createScheduler({ getSettings = defaultGetSettings, store = defaultStor
           processDueReviews();
         } catch (err) {
           console.error("[Review scheduler error]", err.message);
+        }
+      })
+    );
+
+    scheduledTasks.push(
+      cron.schedule("0 10 * * *", () => {
+        try {
+          if (whatsapp.getStatus().status !== "ready") return;
+          processUpcomingCelebrations({ dryRun: false });
+          processInquiryFollowups({ dryRun: false });
+        } catch (err) {
+          console.error("[Daily celebration/followup scheduler error]", err.message);
         }
       })
     );
@@ -234,9 +423,15 @@ function createScheduler({ getSettings = defaultGetSettings, store = defaultStor
 
   return {
     renderReviewMessage,
+    renderSmartReviewPrompt,
+    renderCelebrationMessage,
+    renderLoyaltyMessage,
     renderOfferMessage,
     renderMonthEndMessage,
     processDueReviews,
+    processLoyaltyReward,
+    processUpcomingCelebrations,
+    processInquiryFollowups,
     scheduleExactReviewCheck,
     broadcastOfferToAll,
     runMonthEndReminders,

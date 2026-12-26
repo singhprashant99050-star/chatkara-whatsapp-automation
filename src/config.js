@@ -77,6 +77,18 @@ const DEFAULT_SETTINGS = {
   welcomeOnVisit: true,
   ownerTakeoverCooldownMinutes: 30,
   monthEndReminderHour: 11,
+  ownerAlertPhone: process.env.OWNER_ALERT_PHONE || "",
+  celebrationAdvanceDays: Number(process.env.CELEBRATION_ADVANCE_DAYS || 3),
+  loyaltyMilestoneEvery: Number(process.env.LOYALTY_MILESTONE_EVERY || 5),
+  smartReviewGateEnabled: true,
+  inquiryFollowupEnabled: true,
+  missedCallWebhookKey: process.env.MISSED_CALL_WEBHOOK_KEY || "",
+  birthdayAdvanceMessageTemplate:
+    "🎂 *Advance Happy Birthday, {name}!* 🎉\n\nYour special day is {daysText}! Celebrate at *{restaurant}* and enjoy *15% OFF* on your birthday treat or family dinner! 🍽️✨\n\nReply right here to reserve your table!",
+  anniversaryAdvanceMessageTemplate:
+    "💐 *Advance Happy Anniversary, {name}!* ❤️\n\nYour special day is {daysText}! Make it unforgettable at *{restaurant}* with *15% OFF* on your celebration dinner! 🍽️✨\n\nReply right here to book your table!",
+  loyaltyRewardMessageTemplate:
+    "🏆 *VIP Loyalty Reward!* Thank you for your *{visits}th visit* at *{restaurant}*, {name}! 🥳\n\nEnjoy a *FREE Dessert or 15% OFF* on your next order/visit — just show this message at the counter! 🍰✨",
   blockedNumbers: normalizeBlockedNumbers(
     process.env.BLOCKED_NUMBERS
       ? `${DEFAULT_BLOCKED_NUMBERS.join(",")},${process.env.BLOCKED_NUMBERS}`

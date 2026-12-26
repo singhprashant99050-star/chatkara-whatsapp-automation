@@ -703,12 +703,51 @@ function formatFilteredMenuReply(filtered, lang, restaurantName) {
   return `${header}\n\n${sections.join("\n\n")}${footer}`;
 }
 
+function parseReviewRating(userMessage) {
+  const q = String(userMessage || "").trim();
+  if (!q || q.length > 35) return null;
+  const m = q.match(/^(?:rating\s*[:\-]?\s*)?([1-5])(?:\s*(?:\/5|out\s*of\s*5|stars?|star|⭐|🌟))?[\s!.]*$/i);
+  if (m) return Number(m[1]);
+  return null;
+}
+
+function detectTableBookingConfirmed(userMessage, history = []) {
+  const text = String(userMessage || "").toLowerCase().trim();
+  if (!text) return false;
+  const lastAssistantText = [...history].reverse().find((m) => m.role === "assistant")?.text || "";
+  const isTopicSwitch = /(who\s+is|who\s+are|kaun|kon|located|location|address|where|kahan|kaha|pata|time|timing|open|close|hours|offer|discount|deal|combo|menu|price|review|no|nahi|nope|cancel)/i.test(
+    text
+  );
+  const inTableBookingFlow =
+    !isTopicSwitch &&
+    /(kitne\s*logon|kitne\s*baje|कितने\s*लोग|कितने\s*बजे|how\s*many\s*guests|what\s*time\s*would\s*you\s*like\s*your\s*table)/i.test(
+      lastAssistantText
+    );
+  if (!inTableBookingFlow) return false;
+  const hasGuestCount = /\b(\d+|one|two|three|four|five|six|seven|eight|nine|ten|ek|do|teen|chaar|paanch)\s*(people|persons|guests|log|jan|jana)\b/i.test(text);
+  const hasTime = /\b(\d{1,2}(:\d{2})?\s*(am|pm)|baje|evening|night|lunch|dinner)\b/i.test(text);
+  return hasGuestCount && hasTime;
+}
+
 async function generateHumanReply({ phone, customerName, userMessage, preferredLanguage = "" }) {
   const settings = getSettings();
   const savedCustomer = phone ? findCustomer(phone) : null;
   const activeLangPref = preferredLanguage || savedCustomer?.preferredLanguage || "";
   const lang = resolveReplyLanguage(userMessage, activeLangPref);
   const pdfPath = getMenuPdfPath();
+
+  if (phone && typeof store.recordCustomerInterest === "function") {
+    const quickHits = searchMenu(userMessage, 3);
+    const wantsNonVeg = /\b(non[\s-]?veg|chicken|mutton|fish|egg)\b|नॉन[\s-]?वेज|चिकन|मटन/i.test(userMessage);
+    const wantsVeg = !wantsNonVeg && /\b(veg|vegetarian|paneer|soya|dal)\b|वेज|पनीर/i.test(userMessage);
+    const dietHint = wantsNonVeg ? "nonveg" : wantsVeg ? "veg" : "";
+    if (quickHits.length > 0 || dietHint) {
+      store.recordCustomerInterest(phone, {
+        dishNames: quickHits.map((d) => d.name),
+        dietHint
+      });
+    }
+  }
 
   if (pdfPath && isFullMenuRequest(userMessage)) {
     const caption =
@@ -727,6 +766,7 @@ async function generateHumanReply({ phone, customerName, userMessage, preferredL
 
   const activeOffer = getActiveOffer();
   const history = phone ? getConversation(phone, 6) : [];
+  const bookingConfirmed = detectTableBookingConfirmed(userMessage, history);
   const chosenOffer = detectOfferSelection(userMessage, activeOffer, history);
   if (chosenOffer && !/\b(menu|list|all|sabhi|dikhao|bhejo|pdf)\b/i.test(userMessage)) {
     return {
@@ -737,6 +777,7 @@ async function generateHumanReply({ phone, customerName, userMessage, preferredL
           ? `बढ़िया चुनाव! आपका *${chosenOffer}* नोट कर लिया है। 😊 बताइए डाइन-इन पर आएंगे या डिलीवरी/पार्सल चाहिए?`
           : `Badiya choice! Aapka *${chosenOffer}* note kar liya hai. 😊 Batayein aaj dine-in par aayenge ya delivery/parcel chahiye?`,
       engine: "offer-selection",
+      selectedOffer: chosenOffer,
       sendMenuPdf: false
     };
   }
@@ -792,7 +833,7 @@ async function generateHumanReply({ phone, customerName, userMessage, preferredL
         history,
         userMessage
       });
-      return { reply, engine: "gemini", sendMenuPdf: false };
+      return { reply, engine: "gemini", sendMenuPdf: false, bookingConfirmed };
     }
     if (settings.aiProvider === "groq" && settings.groqApiKey) {
       const reply = await callGroqFree({
@@ -802,7 +843,7 @@ async function generateHumanReply({ phone, customerName, userMessage, preferredL
         history,
         userMessage
       });
-      return { reply, engine: "groq", sendMenuPdf: false };
+      return { reply, engine: "groq", sendMenuPdf: false, bookingConfirmed };
     }
   } catch (err) {
     lastAiError = err?.message || String(err);
@@ -819,7 +860,7 @@ async function generateHumanReply({ phone, customerName, userMessage, preferredL
           history,
           userMessage
         });
-        return { reply, engine: "groq-failover", sendMenuPdf: false };
+        return { reply, engine: "groq-failover", sendMenuPdf: false, bookingConfirmed };
       } catch (groqErr) {
         lastAiError += ` | Groq: ${groqErr?.message || groqErr}`;
       }
@@ -830,6 +871,7 @@ async function generateHumanReply({ phone, customerName, userMessage, preferredL
     reply: buildLocalMenuReply(customerName, userMessage, history, activeLangPref),
     engine: "local-menu-fallback",
     sendMenuPdf: false,
+    bookingConfirmed,
     ...(lastAiError ? { aiError: lastAiError } : {})
   };
 }
@@ -892,6 +934,7 @@ function buildIncomingWelcomeMessage(customerName) {
     buildLanguagePromptMessage,
     buildLanguageAckMessage,
     parseLanguageChoice,
+    parseReviewRating,
     isGreetingOnly
   };
 }

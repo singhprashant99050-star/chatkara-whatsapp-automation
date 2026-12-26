@@ -112,6 +112,7 @@ function createTenantApiRouter(getContextFn) {
         totalOffers: offers.length,
         totalDishes: menu.totalDishes
       },
+      analytics: typeof ctx.store.getAnalyticsSummary === "function" ? ctx.store.getAnalyticsSummary() : null,
       aiConfigured: Boolean(
         (settings.aiProvider === "gemini" && settings.geminiApiKey) ||
           (settings.aiProvider === "groq" && settings.groqApiKey)
@@ -130,7 +131,7 @@ function createTenantApiRouter(getContextFn) {
   router.post("/visits", (req, res) => {
     try {
       const ctx = getContextFn(req);
-      const { phone, name, source, delayMinutes, sendReviewNow } = req.body || {};
+      const { phone, name, source, delayMinutes, sendReviewNow, birthday, anniversary, dietPreference } = req.body || {};
       const settings = ctx.getSettings();
       const waitMins = sendReviewNow
         ? 0
@@ -141,7 +142,10 @@ function createTenantApiRouter(getContextFn) {
         phone,
         name,
         source: source || "checkin",
-        delayMinutes: waitMins
+        delayMinutes: waitMins,
+        birthday,
+        anniversary,
+        dietPreference
       });
       ctx.store.addLog(
         "visit",
@@ -171,6 +175,10 @@ function createTenantApiRouter(getContextFn) {
             });
           }
         });
+      }
+
+      if (typeof ctx.scheduler.processLoyaltyReward === "function") {
+        ctx.scheduler.processLoyaltyReward(customer);
       }
 
       if (sendReviewNow) {
@@ -210,7 +218,7 @@ function createTenantApiRouter(getContextFn) {
   router.post("/offers", (req, res) => {
     try {
       const ctx = getContextFn(req);
-      const { title, message, validUntil, images, sendNow } = req.body || {};
+      const { title, message, validUntil, images, sendNow, segment } = req.body || {};
       if (!title || !message) {
         return res.status(400).json({ ok: false, error: "Title and message are required." });
       }
@@ -219,7 +227,7 @@ function createTenantApiRouter(getContextFn) {
 
       let broadcast = null;
       if (sendNow) {
-        broadcast = ctx.scheduler.broadcastOfferToAll(offer.id);
+        broadcast = ctx.scheduler.broadcastOfferToAll(offer.id, segment || "all");
       }
 
       res.json({ ok: true, offer, broadcast });
@@ -231,7 +239,8 @@ function createTenantApiRouter(getContextFn) {
   router.post("/offers/:offerId/broadcast", (req, res) => {
     try {
       const ctx = getContextFn(req);
-      const result = ctx.scheduler.broadcastOfferToAll(req.params.offerId);
+      const segment = req.body?.segment || "all";
+      const result = ctx.scheduler.broadcastOfferToAll(req.params.offerId, segment);
       res.json({ ok: true, ...result });
     } catch (err) {
       res.status(400).json({ ok: false, error: err.message });
@@ -272,6 +281,83 @@ function createTenantApiRouter(getContextFn) {
     const ctx = getContextFn(req);
     const queued = ctx.scheduler.processDueReviews();
     res.json({ ok: true, queued });
+  });
+
+  router.get("/analytics", (req, res) => {
+    const ctx = getContextFn(req);
+    res.json({ ok: true, ...ctx.store.getAnalyticsSummary() });
+  });
+
+  router.get("/celebrations/preview", (req, res) => {
+    const ctx = getContextFn(req);
+    res.json({ ok: true, ...ctx.scheduler.processUpcomingCelebrations({ dryRun: true }) });
+  });
+
+  router.post("/celebrations/send", (req, res) => {
+    try {
+      const ctx = getContextFn(req);
+      const result = ctx.scheduler.processUpcomingCelebrations({ dryRun: false });
+      res.json({ ok: true, ...result });
+    } catch (err) {
+      res.status(400).json({ ok: false, error: err.message });
+    }
+  });
+
+  router.get("/followups/preview", (req, res) => {
+    const ctx = getContextFn(req);
+    res.json({ ok: true, ...ctx.scheduler.processInquiryFollowups({ dryRun: true }) });
+  });
+
+  router.post("/followups/send", (req, res) => {
+    try {
+      const ctx = getContextFn(req);
+      const result = ctx.scheduler.processInquiryFollowups({ dryRun: false });
+      res.json({ ok: true, ...result });
+    } catch (err) {
+      res.status(400).json({ ok: false, error: err.message });
+    }
+  });
+
+  router.post("/webhooks/missed-call", (req, res) => {
+    try {
+      const ctx = getContextFn(req);
+      const settings = ctx.getSettings();
+      const expectedKey = String(settings.missedCallWebhookKey || "").trim();
+      const providedKey = String(req.headers["x-webhook-key"] || req.query?.key || req.body?.key || "").trim();
+      const session = getSession(req);
+      if (!session.authenticated) {
+        if (!expectedKey || providedKey !== expectedKey) {
+          return res.status(401).json({ ok: false, error: "Invalid or missing webhook key" });
+        }
+      }
+      const { phone, callerName } = req.body || {};
+      const customer = ctx.store.upsertCustomer({
+        phone,
+        name: callerName || "Guest",
+        source: "missed-call"
+      });
+      if (customer.optedOut) {
+        return res.json({ ok: true, skipped: "opted-out", customer });
+      }
+      const displayName = customer.name && customer.name !== "Guest" ? customer.name : "Friend";
+      const text =
+        `Hi ${displayName}! 🙏 Sorry we missed your call at *${settings.restaurantName}*.\n\n` +
+        `Reply *Menu* for our menu, or tell us if you'd like to order or book a table! 📍 ${settings.restaurantLocation}`;
+      const queued = ctx.whatsapp.enqueueMessage({
+        phone: customer.phone,
+        chatId: customer.chatId || undefined,
+        text,
+        reason: "Missed-Call Auto-Reply"
+      });
+      ctx.whatsapp.notifyOwner(
+        "Missed Call",
+        `📞 *Missed Call Alert*: ${displayName} (+${customer.phone}) called and received an auto-reply.`
+      );
+      ctx.store.addLog("missed-call", `Missed-call auto-reply queued for ${displayName} (${customer.phone})`);
+      return res.json({ ok: true, queued, customer });
+    } catch (err) {
+      return res.status(400).json({ ok: false, error: err.message });
+    }
   });
 
   router.post("/chat/test", async (req, res) => {

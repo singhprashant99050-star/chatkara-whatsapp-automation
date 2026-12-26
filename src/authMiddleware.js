@@ -182,6 +182,12 @@ function setupAuthRoutes(
       return next();
     }
     if (
+      (p === "/api/webhooks/missed-call" || /^\/api\/businesses\/[^/]+\/webhooks\/missed-call$/.test(p)) &&
+      req.method === "POST"
+    ) {
+      return next();
+    }
+    if (
       allowPublicCheckin &&
       (p === "/checkin" ||
         p === "/checkin.html" ||
